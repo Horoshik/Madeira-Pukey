@@ -40,6 +40,11 @@ jobs:
         run: python3 tests/host/check-control-presets.py
       - name: Test game ZIP import and failed-import recovery
         run: python3 tests/host/check-pukey-import.py
+      - name: Test JIT discovery, error reporting and DDI recovery
+        run: |
+          python3 tests/host/check-jit-method.py
+          python3 tests/host/check-pukey-jit.py
+          python3 tests/host/check-jit-cryptex-recovery.py
       - name: Check Steam connection recovery
         if: hashFiles('tests/host/check-steam-cm-transport.py') != ''
         run: python3 tests/host/check-steam-cm-transport.py

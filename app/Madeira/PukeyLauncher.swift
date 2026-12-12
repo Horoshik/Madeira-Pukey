@@ -217,7 +217,13 @@ struct PukeyLauncher: View {
                 Button("Запустити гру", action: start).buttonStyle(.borderedProminent)
                 Button("Налаштування JIT") { jit.showSetup = true }
             }
-            if let error = model.error { Text(error).font(.callout).textSelection(.enabled) }
+            if let error = model.error {
+                let detail = Text(error).font(.callout).textSelection(.enabled)
+                ViewThatFits(in: .vertical) {
+                    detail.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { detail }
+                }
+            }
         }
         .padding()
         // Some file providers expose ZIPs as generic data. Verify the actual

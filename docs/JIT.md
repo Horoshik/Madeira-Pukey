@@ -144,15 +144,18 @@ observer").
 If setup reports stale Developer Disk Image data after an iOS update, use
 **Reset Developer Disk Image**, then **Check setup** again.
 
-If the device resets the connection, it no longer accepts the pairing (each
-in-app pairing replaces the last), so Madeira offers **Pair Again**. If the
-device can't be reached, it offers **Connect LocalDevVPN**, or **Get
-LocalDevVPN** when the app isn't installed; LocalDevVPN returns to Madeira
-through its `madeira://` URL scheme once connected.
+If the device repeatedly resets the connection, its pairing record may be
+stale. **Pair Again** creates a fresh record. If the route is missing, the
+setup page offers **Connect LocalDevVPN** or **Get LocalDevVPN**.
+
+In Pukey Madeira 0.2.2, the built-in helper uses StikJIT 2.0.1 to discover
+the remote pairing service via Bonjour (`_remotepairing._tcp`). Allow local
+network access when iOS prompts. StikJIT falls back to port 49152 if discovery
+returns no port. **Check setup** tests the actual connection and disk image.
 
 ## LocalDevVPN, cellular data and the Madeira JIT shortcut
 
-Both methods reach this iPhone's `lockdownd` through LocalDevVPN's loopback
+The launcher's preliminary check reaches this iPhone's `lockdownd` through LocalDevVPN's loopback
 (`10.7.0.1:62078`). The loopback works on Wi-Fi, or with no network at all,
 but not while cellular data is in use.
 
@@ -171,9 +174,10 @@ closed the connection instead):
    loopback it opens in milliseconds, and JIT is enabled with nothing else
    opening; over cellular data, where the tunnel does not work, it fails.
 
-On a network that accepts any connection, the helper's own error reads "early
-eof"; after a check that found no loopback, Madeira explains any JIT failure as
-LocalDevVPN not routing.
+The preliminary check controls the optional shortcut. It cannot establish
+whether the separate remote pairing service is reachable. Both setup and
+launch preserve the helper's original failure message. The route indicator
+reports the current interface independently of either service.
 
 When the loopback does not answer and **Settings → JIT → Madeira JIT
 shortcut** is on (`env.MADEIRA_JIT_SHORTCUT = 1`), Madeira runs your
@@ -375,10 +379,10 @@ an app group, so that an App ID Madeira registers again needs none.
 
 ## Licensing
 
-The bundled StikJIT 1.9.0 XCFramework is from
-[StikDebug/StikJIT](https://github.com/StikDebug/StikJIT/releases/tag/1.9.0)
+The bundled iOS slice of the StikJIT 2.0.1 XCFramework is from
+[StikDebug/StikJIT](https://github.com/StikDebug/StikJIT/releases/tag/2.0.1)
 (`StikJIT.xcframework.zip` SHA-256
-`806664393770c68e75f2b6429955bfdd88cfaad09fec2ba70f8ed615ff90c060`)
+`c376687326a785f5ed1da8caca08adc709b56919019dd751bca059b92b175d95`)
 and is licensed under MPL-2.0. It includes the
 [idevice](https://github.com/jkcoxson/idevice) library, licensed under MIT.
 Corresponding source and license links are recorded in

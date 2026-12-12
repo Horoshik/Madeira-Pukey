@@ -146,7 +146,7 @@ final class JITCoordinator: ObservableObject {
 
     /// Why the built-in helper could not reach this device, read from its error.
     enum ConnectionProblem: Equatable {
-        /// Nothing answered at LocalDevVPN's address: the VPN is off or not routing.
+        /// A network error for which the current route needs to be checked.
         case vpn
         /// The device closed the connection, usually because it no longer accepts this
         /// pairing (every new pairing replaces the last).
@@ -168,10 +168,20 @@ final class JITCoordinator: ObservableObject {
         var message: String {
             switch self {
             case .vpn:
-                return L("Madeira couldn't reach this device. Connect LocalDevVPN, then try again.")
+                return "Служба iPhone не відповіла через LocalDevVPN. Перевір Wi-Fi та доступ до локальної мережі."
             case .pairing:
-                return "This device closed the connection, which usually means it no longer accepts Madeira's pairing. Pair again, and check that LocalDevVPN is connected."
+                return "iPhone закрив з’єднання. Якщо це повторюється, створи нове сполучення через Pair in Madeira."
             }
+        }
+
+        /// The optional shortcut probes lockdownd. StikJIT talks to a different
+        /// service, so a previous probe cannot diagnose its current failure.
+        static func report(_ reason: String, hasVPNRoute: Bool) -> (problem: Self?, text: String) {
+            guard let problem = Self(helperMessage: reason) else { return (nil, reason) }
+            if problem == .vpn && hasVPNRoute {
+                return (nil, "Маршрут LocalDevVPN є. StikJIT повідомив про помилку.\n\(reason)")
+            }
+            return (problem, problem.message + "\n" + reason)
         }
     }
 
@@ -179,10 +189,6 @@ final class JITCoordinator: ObservableObject {
         didSet { UserDefaults.standard.set(method.rawValue, forKey: "madeiraJITMethod") }
     }
     @Published private(set) var connectionProblem: ConnectionProblem?
-    /// What the last loopback check found (nil: none ran). A JIT failure after it found no
-    /// lockdownd is a LocalDevVPN problem whatever the helper's message says: a network
-    /// that accepts any connection makes the helper's read end early ("early eof").
-    private var loopbackAnswered: Bool?
     @Published var showSetup = false
     @Published private(set) var busy = false
     @Published private(set) var status: String?
@@ -257,7 +263,6 @@ final class JITCoordinator: ObservableObject {
             LogStore.shared.log(String(format: "[jit-loopback] %@ in %.0f ms (vpn-interface=%d, %@)",
                                        probe.reachable ? "reachable" : "unreachable", probe.milliseconds,
                                        vpnWasUp ? 1 : 0, probe.detail))
-            self?.loopbackAnswered = probe.reachable
             guard let self, !probe.reachable, JITNetworkShortcut.shared.enabled else { proceed(false); return }
             status = "Running the \(JITNetworkShortcut.name) shortcut…"
             JITNetworkShortcut.shared.start { [weak self] outcome in
@@ -269,12 +274,11 @@ final class JITCoordinator: ObservableObject {
                 // on the 18 Pro): go on the moment lockdownd answers.
                 self?.status = L("Waiting for LocalDevVPN…")
                 let waitStart = CFAbsoluteTimeGetCurrent()
-                LoopbackProbe.waitUntilReachable(within: 15) { [weak self] probe in
+                LoopbackProbe.waitUntilReachable(within: 15) { probe in
                     LogStore.shared.log(String(format: "[jit-loopback] after the shortcut: %@ after %.1f s (vpn-interface=%d, %@)",
                                                probe.reachable ? "reachable" : "unreachable",
                                                CFAbsoluteTimeGetCurrent() - waitStart,
                                                LoopbackProbe.vpnInterfaceUp ? 1 : 0, probe.detail))
-                    self?.loopbackAnswered = probe.reachable
                     proceed(true)
                 }
             }
@@ -363,6 +367,7 @@ final class JITCoordinator: ObservableObject {
     }
 
     func prepareBuiltIn() {
+        connectionProblem = nil
         guard SigningStatus.current.debuggable else {
             error = SigningStatus.notDebuggableMessage
             return
@@ -377,13 +382,14 @@ final class JITCoordinator: ObservableObject {
         }
         busy = true
         error = nil
-        connectionProblem = nil
         status = L("Checking LocalDevVPN and the Developer Disk Image…")
         MadeiraBuiltInJIT.send(.prepare(pairingData: pairing)) { [weak self] result in
             guard let self else { return }
             busy = false
             switch result {
             case .success(let response):
+                LogStore.shared.log("[jit-built-in] check: \(response.message)",
+                                    level: response.success ? .success : .error)
                 txmPresent = response.txmPresent
                 status = response.success ? response.message : nil
                 error = response.success ? nil : helperFailure(response.message)
@@ -394,6 +400,13 @@ final class JITCoordinator: ObservableObject {
     }
 
     func enableBuiltIn(completion: @escaping (Result<Void, Error>) -> Void = { _ in }) {
+        connectionProblem = nil
+        guard SigningStatus.current.debuggable else {
+            let message = SigningStatus.notDebuggableMessage
+            error = message
+            completion(.failure(CoordinatorError.setupRequired(message)))
+            return
+        }
         guard MadeiraBuiltInJIT.isAvailable else {
             let failure = NSError(
                 domain: "MadeiraJIT", code: 12,
@@ -466,11 +479,10 @@ final class JITCoordinator: ObservableObject {
             })
     }
 
-    /// The helper's failure as shown: a connection problem gets its plain explanation
-    /// (the helper's own message is already in the log).
     private func helperFailure(_ message: String) -> String {
-        connectionProblem = ConnectionProblem(helperMessage: message) ?? (loopbackAnswered == false ? .vpn : nil)
-        return connectionProblem?.message ?? message
+        let report = ConnectionProblem.report(message, hasVPNRoute: LoopbackProbe.vpnInterfaceUp)
+        connectionProblem = report.problem
+        return report.text
     }
 
     func resetDDI() {
@@ -527,7 +539,7 @@ enum LocalDevVPN {
                 dismiss()
                 if let retry { retry() } else { JITCoordinator.shared.connectWithShortcut() }
             }
-        } else {
+        } else if !LoopbackProbe.vpnInterfaceUp {
             Button(LocalDevVPN.actionTitle) { dismiss(); LocalDevVPN.open() }
         }
     }
@@ -585,6 +597,8 @@ struct JITSetupView: View {
     @ObservedObject private var coordinator = JITCoordinator.shared
     @ObservedObject private var pairing = OnDevicePairing.shared
     @State private var importing = false
+    @State private var hasVPNRoute = LoopbackProbe.vpnInterfaceUp
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
 
     private var pairingLabel: String {
@@ -598,6 +612,30 @@ struct JITSetupView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if coordinator.method != .stikDebug {
+                    Section {
+                        LabeledContent("Маршрут LocalDevVPN", value: hasVPNRoute ? "Є" : "Не виявлено")
+                        Button("Check setup") { coordinator.prepareBuiltIn() }
+                            .disabled(coordinator.busy || !coordinator.pairingImported)
+                        Button("Enable JIT") { coordinator.enableBuiltIn() }
+                            .disabled(coordinator.busy || !coordinator.pairingImported)
+                    } footer: {
+                        if !coordinator.pairingImported {
+                            Text("Спочатку вибери Pair in Madeira або імпортуй файл сполучення нижче.")
+                        }
+                    }
+                }
+                if coordinator.busy {
+                    Section { HStack { ProgressView(); Text(coordinator.status ?? "Working…") } }
+                } else if let error = coordinator.error {
+                    Section {
+                        Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                            .textSelection(.enabled)
+                        if let problem = coordinator.connectionProblem { jitConnectionActions(problem) }
+                    }
+                } else if let status = coordinator.status {
+                    Section { Label(status, systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                }
                 Section {
                     Picker("Method", selection: $coordinator.method) {
                         ForEach(JITMethod.allCases) { method in
@@ -612,8 +650,8 @@ struct JITSetupView: View {
                                    ? "Активно" : "Відсутнє в підписі")
                     LabeledContent("StikDebug",
                                    value: StikJITHelper.isAvailable ? L("Installed") : L("Not detected"))
-                    LabeledContent("Built-in helper",
-                                   value: MadeiraBuiltInJIT.isAvailable ? "Available" : "Unavailable")
+                    LabeledContent("Built-in helper", value: MadeiraBuiltInJIT.isAvailable
+                                   && MadeiraBuiltInJIT.helperIdentifier != nil ? "Available" : "Unavailable")
                 } header: {
                     Text("JIT method")
                 } footer: {
@@ -633,7 +671,9 @@ struct JITSetupView: View {
                         Button("Import pairing file") { importing = true }
                         Link("How to create a pairing file",
                              destination: URL(string: "https://github.com/StikDebug/StikDebug-Guide/blob/main/pairing_file.md")!)
-                        Button(LocalDevVPN.actionTitle) { LocalDevVPN.open() }
+                        if !hasVPNRoute {
+                            Button(LocalDevVPN.actionTitle) { LocalDevVPN.open() }
+                        }
                     } header: {
                         Text("Built-in StikJIT")
                     } footer: {
@@ -643,10 +683,6 @@ struct JITSetupView: View {
                     }
 
                     Section {
-                        Button("Check setup") { coordinator.prepareBuiltIn() }
-                            .disabled(coordinator.busy || !coordinator.pairingImported)
-                        Button("Enable JIT") { coordinator.enableBuiltIn() }
-                            .disabled(coordinator.busy || !coordinator.pairingImported)
                         Button("Reset Developer Disk Image", role: .destructive) {
                             coordinator.resetDDI()
                         }.disabled(coordinator.busy)
@@ -664,16 +700,6 @@ struct JITSetupView: View {
                     }
                 }
 
-                if coordinator.busy {
-                    Section { HStack { ProgressView(); Text(coordinator.status ?? "Working…") } }
-                } else if let error = coordinator.error {
-                    Section {
-                        Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
-                        if let problem = coordinator.connectionProblem { jitConnectionActions(problem) }
-                    }
-                } else if let status = coordinator.status {
-                    Section { Label(status, systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
-                }
                 if let txm = coordinator.txmPresent {
                     Section { LabeledContent("TXM/SPTM", value: txm ? L("Present") : L("Not present")) }
                 }
@@ -696,5 +722,12 @@ struct JITSetupView: View {
             }
         }
         .onAppear { coordinator.refreshPairingStatus() }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            while !Task.isCancelled {
+                hasVPNRoute = LoopbackProbe.vpnInterfaceUp
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
+        }
     }
 }

@@ -144,7 +144,7 @@ project = (root / "app/Madeira.xcodeproj/project.pbxproj").read_text()
 helper_source = (root / "app/MadeiraJITHelper/MadeiraJITHelper.swift").read_text()
 require(project.count('PRODUCT_BUNDLE_IDENTIFIER = "$(MADEIRA_BUNDLE_IDENTIFIER)";') == 2
         and project.count('PRODUCT_BUNDLE_IDENTIFIER = "$(MADEIRA_BUNDLE_IDENTIFIER).JITHelper";') == 2
-        and project.count("MADEIRA_BUNDLE_IDENTIFIER = com.willfaust.madeora;") == 2
+        and project.count("MADEIRA_BUNDLE_IDENTIFIER = io.github.horoshik.pukey;") == 2
         and "AppExtensionPoint" not in helper_source,
         "one setting, MADEIRA_BUNDLE_IDENTIFIER, names the app and the helper")
 
@@ -191,8 +191,10 @@ require(enable_jit.count("launchAfterJITEnded(started: false)") == 2 and enable_
         "every way Enable JIT ends settles the waiting game")
 play = function(content, "private func launchLibraryEntry(")
 require("guard jitReadyForLaunch(inLibrary: true, entry: entry.id, then: { startLibraryEntry(entry) }) else { return }" in play
-        and play.index("cloudClear(") < play.index("jitReadyForLaunch(")
+        and "PukeyLauncher(play: launchLibraryEntry)" in content
+        and play.index("wine_process_is_running()") < play.index("LibraryModel.sessionsThisRun > 0") < play.index("jitReadyForLaunch(")
+        and "cloudClear(" not in play
         and "then: { startDock(game, compactPool: compactPool, profile: profile) }) else { return }" in content,
-        "Play and Dock starts continue after JIT without repeating the checks already passed")
+        "Pukey checks local session state before JIT and runs without a Steam Cloud dependency")
 
 print("check-jit-method: PASS")
