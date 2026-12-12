@@ -1146,7 +1146,7 @@ final class LibraryModel: ObservableObject {
     func refreshFlag() {
         guard current == nil, wine_process_is_running() == 0 else { return }
         // Fixed for the whole run (FrontendChoice); a change applies at the next start.
-        let allowed = FrontendChoice.startup.useNew
+        let allowed = true
         if enabled != allowed { fputs("[frontend] library enabled=\(allowed ? 1 : 0)\n", stderr) }
         enabled = allowed
         LibraryController.shared.configure(enabled: allowed, ownsInput: allowed)
@@ -5585,6 +5585,7 @@ struct LibraryHUD: View {
     }
     @ObservedObject private var model = LibraryModel.shared
     @ObservedObject private var controls = TouchControlsModel.shared
+    @ObservedObject private var pointer = InputSettings.shared
     @AppStorage(TouchControlStyle.key) private var controlStyle = "glass"
     /// A Madeira Dock start: its status, failure and Show desktop (DockStartScreen).
     @ObservedObject private var dockStart = DockStartScreen.shared
@@ -5959,6 +5960,7 @@ struct LibraryHUD: View {
                         if openedEditor { model.menu = false }
                     }
                 }
+                LabeledContent("Чутливість миші") { Slider(value: $pointer.sensRel, in: 0.1...8) }
                 LabeledContent("Opacity") { Slider(value: $model.opacity, in: 0.15...1) }
                 LabeledContent("Size") { Slider(value: $controls.sizeScale, in: 0.5...2) }
                 // Glass or an opaque disc (TouchControlStyle); the same choice as Settings › Appearance.

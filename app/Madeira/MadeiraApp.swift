@@ -17,15 +17,10 @@ struct MadeiraApp: App {
         // ml1172: read the screen on the main thread; library entries, whose
         // default Resolution comes from it, are also made on other threads.
         _ = ResolutionChoices.screen
-        // A sign-in an installer left goes into the Keychain before anything else runs
-        // (SigningRefresh.swift), only while the refresh is switched on.
-        if SigningRefresh.enabled { SigningAccountStore.takeIn() }
         // Use one profile before Wine or Steam Cloud reads the prefix.
         ProfileUnification.run()
         // Games and downloads keep going when Madeira leaves the screen (BackgroundRun.swift).
         BackgroundRun.shared.start()
-        // Read the cached library before the first grid page is built.
-        if LibraryGridArm.enabled, SteamOwnedLibrary.enabled { SteamOwnedLibrary.shared.start() }
     }
 
     var body: some Scene {
@@ -38,16 +33,9 @@ struct MadeiraApp: App {
                     GamepadInput.shared.start()
                     HardwareInput.shared.start()
                     JITNetworkShortcut.shared.restoreLeftover()   // also starts its network path monitor
-                    WineGeckoModel.shared.installAutomatically()  // on Wi-Fi, so Wine never asks (WineGecko.swift)
-                    AchievementWatcher.shared.start()             // unlock banners from Steam's stats files (SteamAchievements.swift)
-                    ClaudeHelp.install()                          // the fixes guide beside madeira-log.txt (ClaudeHelp.swift)
                 }
-                // madeira://jit-network/... (the Madeira JIT shortcut returning, JITNetwork.swift),
-                // else a shared game setup (a .madeirasetup file or madeira://setup?d=..., GameSetupShare.swift),
-                // else madeira://play?exe=... (Home Screen shortcuts, SavesAndShortcuts.swift).
                 .onOpenURL { url in
-                    if JITNetworkShortcut.shared.handle(url) || GameSetupInbox.shared.handle(url) { return }
-                    ShortcutRouter.shared.handle(url)
+                    _ = JITNetworkShortcut.shared.handle(url)
                 }
         }
     }

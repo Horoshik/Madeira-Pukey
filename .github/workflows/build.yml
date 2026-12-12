@@ -1,8 +1,8 @@
-name: Build IPA
+name: Build Pukey IPA
 
 on:
   push:
-    branches: [main, 'codex/pr-build-*']
+    branches: [pukey-ios]
   pull_request:
   workflow_dispatch:
 
@@ -75,7 +75,7 @@ jobs:
           python3 tools/build/runtime-components.py ipa dist/Madeira.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: Madeira-ipa
+          name: Pukey-Madeira-ipa
           path: dist/Madeira.ipa
           if-no-files-found: error
           overwrite: true
@@ -402,7 +402,7 @@ jobs:
           path: dist/Madeira.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: Madeira-ipa
+          name: Pukey-Madeira-ipa
           path: dist/Madeira.ipa
           if-no-files-found: error
           overwrite: true

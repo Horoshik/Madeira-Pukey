@@ -556,6 +556,7 @@ final class MetalBackedView: UIView {
     private let F_WHEEL: UInt32 = 0x800, F_ABS: UInt32 = 0x8000
 
     private var desktopMode: Bool {
+        if InputSettings.shared.relative { return true }
         guard let v = getenv("MADEIRA_DESKTOP") else { return false }
         return v.pointee == 49  // '1'
     }
@@ -793,9 +794,7 @@ final class MetalBackedView: UIView {
             return
         }
         // stationary release before the 0.5s drag threshold = click.
-        // ml643: NOT in relative mode — every small aim adjustment would fire the
-        // weapon. Left/right click are on-screen buttons there instead.
-        if !movedBeyondSlop && now - touchStartTime < 0.5 && !InputSettings.shared.relative {
+        if !movedBeyondSlop && now - touchStartTime < 0.5 {
             fputs("[trackpad] ended: click\n", stderr)
             postPointer(F_LDOWN)
             postPointer(F_LUP)
@@ -1320,17 +1319,13 @@ struct ContentView: View {
          * two-column selection behaviour. */
         NavigationStack {
             Group {
-                if library.enabled && library.current != nil {
-                    sessionBody
-                        .navigationBarHidden(true)
-                } else if library.enabled {
-                    LibraryView(play: launchLibraryEntry, enableJIT: enableJIT,
-                                startDock: { startDock($0, compactPool: $1) })
+                if library.current != nil {
+                    sessionBody.navigationBarHidden(true)
                 } else {
-                    developerBody
+                    PukeyLauncher(play: launchLibraryEntry)
                 }
             }
-            .navigationTitle("Madeira")
+            .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.regularMaterial, for: .navigationBar)
             // The library keeps a material bar only before iOS 26. From iOS 26 the
@@ -1354,27 +1349,6 @@ struct ContentView: View {
                 Button("Later", role: .cancel) { library.jitNotice = nil }
             } message: { Text(library.jitNotice ?? "") }
             .sheet(isPresented: $jitCoordinator.showSetup) { JITSetupView() }
-            // A Steam game's saves may not be the latest (cloudClear).
-            .alert(library.cloudNotice?.title ?? "Steam Cloud", isPresented: Binding(get: { library.cloudNotice != nil },
-                                                                                     set: { if !$0 { library.cloudNotice = nil } })) {
-                if let notice = library.cloudNotice {
-                    switch notice.kind {
-                    case .syncing: Button("Wait and sync") { library.cloudNotice = nil; cloudWait(notice.appID) }
-                    case .unchecked: Button("Try again") { library.cloudNotice = nil; cloudWait(notice.appID) }
-                    case .conflict:
-                        Button("Choose") {
-                            library.cloudNotice = nil; library.cloudRetry = nil
-                            library.showDetail = library.entries.first { $0.steamAppID == notice.appID }?.id
-                        }
-                    }
-                    Button("Launch anyway") {
-                        LogStore.shared.log("[steam-cloud] app=\(notice.appID) before-play: launched anyway")
-                        library.cloudNotice = nil; library.cloudBypass = notice.appID
-                        let retry = library.cloudRetry; library.cloudRetry = nil; retry?()
-                    }
-                    Button("Cancel", role: .cancel) { library.cloudNotice = nil; library.cloudRetry = nil }
-                }
-            } message: { Text(library.cloudNotice?.message ?? "") }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 library.refreshFlag()
                 if library.enabled && library.current == nil { MetalHostView.shared.isHidden = true }
@@ -1385,22 +1359,8 @@ struct ContentView: View {
                 logEntitlementStatus()
                 logStore.log("[build] \(BuildStamp.text)")
                 DeviceDiagnostics.logStartup()
-                DockOffline.begin()
-                FrontendChoice.logStartup()
                 DeviceLoadDiagnostics.start()
-                // Madeira Dock: an unconsumed sign-in transfer from an earlier run goes.
-                if wine_process_is_running() == 0 { MadeiraDock.cleanup() }
-                // madeira-bcd: the Dock's Reset sets the VC++ markers back to a new prefix's
-                // values, read from the bundled prefix template (DockReset.swift).
-                DockReset.baselineProvider = { DockReset.templateRegistry { madeira_extract_prefix_tgz($0, $1) } }
             }
-            .onReceive(NotificationCenter.default.publisher(for: SteamSignIn.didChange)) { _ in
-                if !SteamSignIn.isSignedIn { MadeiraDock.cleanup() }
-            }
-            // A Home Screen shortcut (madeira://play?exe=...) starts its library entry,
-            // now or, from a cold start, once the library is up.
-            .onReceive(ShortcutRouter.shared.$pendingExe) { _ in launchPendingShortcut() }
-            .onChange(of: library.enabled) { _, _ in launchPendingShortcut() }
         }
     }
 

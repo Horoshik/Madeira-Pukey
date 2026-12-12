@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import plistlib
 from pathlib import Path, PurePosixPath
 import shutil
 import struct
@@ -234,9 +235,16 @@ def build(name, sdk):
     snapshot(name, sdk)
 
 
-def bundle_manifest(bundle, sdk):
+def packaged_components(game_only):
+    return [name for name in CONTRACT if not (game_only and name == 'dock')]
+
+
+def bundle_manifest(bundle, sdk, game_only=False):
     components = {}
-    for name in CONTRACT:
+    if game_only:
+        for path in CONTRACT['dock']['outputs']:
+            (bundle / path).unlink(missing_ok=True)
+    for name in packaged_components(game_only):
         cached = json.loads((cache_dir(name) / 'manifest.json').read_text())
         validate_manifest(name, cached, lambda p: read_regular(ROOT / 'app/Madeira', p), sdk)
         # Xcode re-signs dylibs. Retain source keys and record their final hashes.
@@ -252,7 +260,7 @@ def bundle_manifest(bundle, sdk):
     }, sort_keys=True, indent=2) + '\n')
 
 
-def validate_ipa(ipa, sdk):
+def validate_ipa(ipa, sdk, game_only=False):
     with zipfile.ZipFile(ipa) as archive:
         names = archive.namelist()
         if len(names) != len(set(names)):
@@ -265,9 +273,21 @@ def validate_ipa(ipa, sdk):
         manifest = json.loads(archive.read(prefix + MANIFEST))
         if manifest.get('schema') != 1 or manifest.get('tree') != git('rev-parse', 'HEAD^{tree}'):
             raise ValueError('IPA manifest does not match this source tree')
-        if set(manifest.get('components', {})) != set(CONTRACT):
+        expected = packaged_components(game_only)
+        if game_only:
+            info = plistlib.loads(archive.read(prefix + 'Info.plist'))
+            if info['CFBundleIdentifier'] != 'io.github.horoshik.pukey':
+                raise ValueError('unexpected app identifier')
+            for extension in ('MadeiraJITHelper', 'MadeiraMemoryHost'):
+                base = prefix + 'PlugIns/' + extension + '.appex/'
+                ext = plistlib.loads(archive.read(base + 'Info.plist'))
+                if not archive.read(base + ext['CFBundleExecutable']):
+                    raise ValueError('missing extension executable: ' + extension)
+            if prefix + 'arm64ec-windows/dockhost.exe' in names:
+                raise ValueError('unexpected store host in game bundle')
+        if set(manifest.get('components', {})) != set(expected):
             raise ValueError('IPA is missing runtime components')
-        for name in CONTRACT:
+        for name in expected:
             validate_manifest(name, manifest['components'][name], lambda p: archive.read(prefix + p), sdk)
         for path in ['Madeira', 'Madeira.debug.dylib', 'prefix-template.tar.gz',
                      'x86_64-vcruntime/vcruntime140.dll', 'i386-windows/ntdll.dll']:
@@ -287,9 +307,9 @@ def main():
     if args.target not in (None, 'all') and args.action not in ('ipa', 'bundle') and args.target not in CONTRACT:
         parser.error('unknown runtime component: ' + args.target)
     if args.action == 'ipa':
-        validate_ipa(Path(args.target), sdk)
+        validate_ipa(Path(args.target), sdk, game_only=True)
     elif args.action == 'bundle':
-        bundle_manifest(Path(args.target), sdk)
+        bundle_manifest(Path(args.target), sdk, game_only=True)
     else:
         names = list(CONTRACT) if args.target in (None, 'all') else [args.target]
         for name in names:
