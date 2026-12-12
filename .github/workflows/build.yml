@@ -40,6 +40,10 @@ jobs:
         run: python3 tests/host/check-control-presets.py
       - name: Test game ZIP import and failed-import recovery
         run: python3 tests/host/check-pukey-import.py
+      - name: Test Pukey Binned3 virtual address layout
+        run: |
+          xcrun clang -std=c11 -Wall -Wextra -Werror tests/host/check-pukey-layout.c -o "$RUNNER_TEMP/pukey-layout"
+          "$RUNNER_TEMP/pukey-layout"
       - name: Test JIT discovery, error reporting and DDI recovery
         run: |
           python3 tests/host/check-jit-method.py

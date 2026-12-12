@@ -26088,6 +26088,60 @@ static int ios_image_file_is( const UNICODE_STRING *nt_name, const char *want )
     return 1;
 }
 
+#include "pukey_binned3.h"
+
+/* On the iPhone 12 the original 48 GiB MEM_RESERVE | MEM_TOP_DOWN fails
+ * before the first frame. This title uses Binned3 from process startup.
+ * Adjust its layout in the private guest mapping only, before the first
+ * protection pass, pool copy and x64 translation. Never touch the file. */
+static void ios_pukey_binned3( char *base, const IMAGE_NT_HEADERS *nt, const IMAGE_SECTION_HEADER *sec,
+                              SIZE_T total_size, const UNICODE_STRING *nt_name )
+{
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    unsigned char *region;
+    uintptr_t low, high;
+    long long mb;
+    int i;
+
+    if (!ios_image_file_is( nt_name, "pukey_goddess_shot_trick-win64-shipping.exe" )) return;
+    mb = madeira_cfg_int( "pukey-binned3-mb", 32 );   /* Pukey: MiB per small allocation pool (16/32, 0 keeps original) */
+    if (!mb) { dprintf( 2, "[pukey-va] original Binned3 layout selected\n" ); return; }
+    if ((mb != 16 && mb != 32) || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
+        nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
+        nt->OptionalHeader.SizeOfImage != 0x93d9000 || nt->OptionalHeader.AddressOfEntryPoint != 0x67c7788 ||
+        total_size < PUKEY_LAYOUT_START + PUKEY_LAYOUT_BYTES || !nt->FileHeader.NumberOfSections ||
+        memcmp( sec[0].Name, ".text\0\0\0", 8 ) || sec[0].VirtualAddress != 0x1000 ||
+        sec[0].Misc.VirtualSize != 0x68ebb9c || sec[0].SizeOfRawData < PUKEY_LAYOUT_START + PUKEY_LAYOUT_BYTES ||
+        sec[0].Characteristics != 0x60000020)
+    {
+        dprintf( 2, "[pukey-va] unsupported image or setting, original layout retained\n" );
+        return;
+    }
+    for (i = 0; i < ios_jit_mapping_count; i++)
+        if (ios_jit_mappings[i].pe_base == base && !ios_jit_mappings[i].unmapped)
+        {
+            dprintf( 2, "[pukey-va] image already copied, original layout retained\n" );
+            return;
+        }
+    region = (unsigned char *)base + PUKEY_LAYOUT_START;
+    CC_SHA256( region, PUKEY_LAYOUT_BYTES, digest );
+    if (memcmp( digest, pukey_layout_sha256, sizeof(digest) ))
+    {
+        dprintf( 2, "[pukey-va] unknown allocator code, original layout retained\n" );
+        return;
+    }
+    low = (uintptr_t)region & ~(uintptr_t)host_page_mask;
+    high = ((uintptr_t)region + PUKEY_LAYOUT_BYTES + host_page_mask) & ~(uintptr_t)host_page_mask;
+    if (mprotect( (void *)low, high - low, PROT_READ | PROT_WRITE ) ||
+        !pukey_compact_layout( region, PUKEY_LAYOUT_BYTES, digest, (unsigned int)mb ))
+    {
+        dprintf( 2, "[pukey-va] unable to set private layout, original layout retained\n" );
+        return;
+    }
+    dprintf( 2, "[pukey-va] Binned3: %u x %lld MiB = %lld MiB (was 49152 MiB)\n",
+             PUKEY_CLASS_COUNT, mb, mb * PUKEY_CLASS_COUNT );
+}
+
 static void ios_fft_arena_patch( char *base, const IMAGE_NT_HEADERS *nt, const IMAGE_SECTION_HEADER *sec,
                                  SIZE_T total_size, const UNICODE_STRING *nt_name )
 {
@@ -26665,6 +26719,7 @@ static NTSTATUS map_image_into_view( struct file_view *view, const UNICODE_STRIN
                         "it at the PE VA; MADEIRA_X64_IMAGE_NOCOPY)\n",
                      debugstr_us(nt_name), ptr, (unsigned long)total_size );
     }
+    ios_pukey_binned3( ptr, nt, sec, total_size, nt_name );
     ios_fft_arena_patch( ptr, nt, sec, total_size, nt_name );   /* ml1299 */
 #endif
 

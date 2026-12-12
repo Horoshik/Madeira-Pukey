@@ -209,6 +209,12 @@ enum PukeyGame {
             let line = $0.trimmingCharacters(in: .whitespacesAndNewlines)
             return line != "env.MADEIRA_WAIT_CHILDREN = 1" && !(mode != nil && line == clamp)
         }
+        // The 4 GiB FEX band left the iPhone 12 only a 1510 MiB hole.
+        // Leave space for Binned3's 1536 MiB and subsequent game mappings.
+        let hasArena = lines.contains { line in
+            line.components(separatedBy: "=").first?.trimmingCharacters(in: .whitespacesAndNewlines) == "arena-mb"
+        }
+        if mode != nil && !hasArena { lines.append("arena-mb = 2048") }
         if let mode, mode != .standard { lines.append(clamp) }
         return lines.joined(separator: "\n")
     }
