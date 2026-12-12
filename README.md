@@ -2,7 +2,9 @@
 
 Single-game iOS launcher for the Windows version of **PUKEY GODDESS SHOT TRICK**, based on Madeira. The app imports the player's ZIP and runs the original x64 Win64-Shipping executable through FEX and Wine. The game files stay intact.
 
-Version 0.2.5 passes the project name from the bootstrap's launch metadata directly to the game. This skips the bootstrap's ARM64 Visual C++ installer prompt. Existing profiles switch to the Shipping executable on first launch and retain the same ID, controls and graphics settings. Keep the same LiveContainer data container when updating.
+Version 0.2.6 defaults to a lighter D3D11 profile at 800 × 450. It requests a 128 MB texture pool and disables the separate RHI thread. The session menu includes the graphics frame count, live log, log sharing, and settings for the next app launch. **Без звуку** also disables audio. **Стандартний** restores the 0.2.5 graphics options at 960 × 540. Completely close and reopen the app after changing modes. The frame counter measures graphics presents and cannot tell whether a frame contains a visible menu.
+
+The app passes the project name from the bootstrap's launch metadata directly to the game. This skips the bootstrap's ARM64 Visual C++ installer prompt. The session ends with the game process. Existing profiles retain their ID and controls. Update the same installation to keep the imported game.
 
 ## LiveContainer
 

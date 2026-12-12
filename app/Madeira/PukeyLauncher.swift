@@ -156,32 +156,69 @@ enum PukeyGame {
         }
     }
 
-    static func profile(in entries: [LibraryEntry]) -> (entry: LibraryEntry, needsSave: Bool) {
-        if let entry = entries.first(where: { $0.relativePath == program }) {
-            return (entry, false)
+    enum Mode: String, CaseIterable {
+        case light, muted, standard
+        static let key = "PukeyLaunchMode"
+        var label: String {
+            switch self {
+            case .light: return "Легкий"
+            case .muted: return "Без звуку"
+            case .standard: return "Стандартний"
+            }
         }
-        // Keep the existing UUID, touch layout and performance settings. The
-        // default working directory follows the new executable into Win64.
-        if var entry = entries.first(where: { $0.relativePath == legacyProgram }) {
+        var resolution: String { self == .standard ? "960x540" : "800x450" }
+        var arguments: String {
+            let size = resolution.replacingOccurrences(of: "x", with: " -ResY=")
+            let render = self == .standard ? "" : " -d3d11 -norhithread"
+            let audio = self == .muted ? " -nosound" : ""
+            let pool = self == .standard ? 200 : 128
+            return "\(PukeyGame.project) -windowed -ResX=\(size) -nosplash\(render)\(audio) " +
+                "-ini:Engine:[SystemSettings]:r.Streaming.PoolSize=\(pool),[SystemSettings]:r.ScreenPercentage=75," +
+                "[SystemSettings]:r.ShadowQuality=0,[SystemSettings]:r.MotionBlurQuality=0,[SystemSettings]:t.MaxFPS=30"
+        }
+    }
+
+    static func profile(in entries: [LibraryEntry], mode: Mode = .light) -> (entry: LibraryEntry, needsSave: Bool) {
+        let saved = entries.first(where: { $0.relativePath == program })
+            ?? entries.first(where: { $0.relativePath == legacyProgram })
+        guard let saved else { return (newProfile(mode: mode), true) }
+        var entry = saved
+        if entry.relativePath == legacyProgram {
             entry.relativePath = program
-            entry.arguments = shippingArguments(entry.arguments)
-            return (entry, true)
+            entry.arguments = entry.arguments.isEmpty ? project : project + " " + entry.arguments
         }
-        return (newProfile(), true)
+        // Change only presets we generated. Preserve custom arguments and the
+        // user's controls, UUID, frame limit, JIT pool and swap settings.
+        let known = Mode.allCases.contains { $0.arguments == entry.arguments }
+        if known {
+            entry.arguments = mode.arguments
+            entry.resolution = mode.resolution
+        }
+        let config = updatedConfig(entry.config ?? "", mode: known ? mode : nil)
+        if config != (entry.config ?? "") { entry.config = config }
+        let changed = saved.relativePath != entry.relativePath || saved.arguments != entry.arguments ||
+            saved.config != entry.config || saved.resolution != entry.resolution
+        return (entry, changed)
     }
 
-    private static func shippingArguments(_ options: String) -> String {
-        options.isEmpty ? project : project + " " + options
+    private static func updatedConfig(_ text: String, mode: Mode?) -> String {
+        // The bootstrap is no longer the main process. Waiting on its children
+        // can leave an empty desktop behind if a helper outlives the game.
+        let clamp = "dxmt = d3d11.mipClampBC=1"
+        var lines = text.components(separatedBy: "\n").filter {
+            let line = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return line != "env.MADEIRA_WAIT_CHILDREN = 1" && !(mode != nil && line == clamp)
+        }
+        if let mode, mode != .standard { lines.append(clamp) }
+        return lines.joined(separator: "\n")
     }
 
-    static func newProfile() -> LibraryEntry {
+    static func newProfile(mode: Mode = .light) -> LibraryEntry {
         var entry = LibraryEntry(title: title, relativePath: program, bits: 64)
-        entry.arguments = shippingArguments("-windowed -ResX=960 -ResY=540 -nosplash " +
-            "-ini:Engine:[SystemSettings]:r.Streaming.PoolSize=200,[SystemSettings]:r.ScreenPercentage=75," +
-            "[SystemSettings]:r.ShadowQuality=0,[SystemSettings]:r.MotionBlurQuality=0,[SystemSettings]:t.MaxFPS=30")
-        entry.resolution = "960x540"
+        entry.arguments = mode.arguments
+        entry.resolution = mode.resolution
         entry.fpsMode = 3
-        entry.config = "pool = 384\nswap-mb = 1024\nenv.MADEIRA_WAIT_CHILDREN = 1\nenv.MADEIRA_TOUCH_MOUSE = 1"
+        entry.config = updatedConfig("pool = 384\nswap-mb = 1024\nenv.MADEIRA_TOUCH_MOUSE = 1", mode: mode)
         entry.touchControls = true
         entry.controlOpacity = 0.65
         entry.controls = [
@@ -197,6 +234,29 @@ enum PukeyGame {
     }
 }
 
+// A Wine desktop update can be a Windows dialog. Count DXMT/GL presents
+// separately and keep the desktop and its controls accessible while waiting.
+struct PukeyFrameProgress {
+    private(set) var count: UInt64 = 0
+    private(set) var lastChange: TimeInterval = 0
+    private(set) var waiting = false
+
+    mutating func sample(frames: UInt64, elapsed: TimeInterval) {
+        if frames != count {
+            count = frames
+            lastChange = elapsed
+        }
+        waiting = (count < 3 && elapsed >= 3) || elapsed - lastChange >= 45
+    }
+
+    func status(elapsed: TimeInterval) -> String {
+        let seconds = max(0, Int(elapsed - lastChange))
+        if count == 0 { return "Очікую перший кадр · \(seconds) с" }
+        if seconds >= 45 { return "Без нових кадрів \(seconds) с · усього \(count)" }
+        return "Кадрів · \(count)"
+    }
+}
+
 struct PukeyLauncher: View {
     let play: (LibraryEntry) -> Void
     @Environment(\.scenePhase) private var scenePhase
@@ -208,6 +268,7 @@ struct PukeyLauncher: View {
     @State private var importing = false
     @State private var percent = 0
     @State private var checked = false
+    @AppStorage(PukeyGame.Mode.key) private var mode = PukeyGame.Mode.light
 
     var body: some View {
         VStack(spacing: 20) {
@@ -237,8 +298,12 @@ struct PukeyLauncher: View {
             } else if model.startingJIT != nil || jit.busy {
                 ProgressView("Активація JIT…")
             } else {
+                PukeyModePicker()
                 Button("Запустити гру", action: start).buttonStyle(.borderedProminent)
                 Button("Налаштування JIT") { jit.showSetup = true }
+                if LibraryModel.sessionsThisRun > 0 {
+                    PukeyLogLink()
+                }
             }
             if let error = model.error {
                 let detail = Text(error).font(.callout).textSelection(.enabled)
@@ -313,11 +378,53 @@ struct PukeyLauncher: View {
         let input = InputSettings.shared
         if input.touchMode { input.touchMode = false }
         if !input.relative { input.relative = true }
-        let (entry, needsSave) = PukeyGame.profile(in: model.entries)
+        let (entry, needsSave) = PukeyGame.profile(in: model.entries, mode: mode)
         if needsSave {
             model.save(entry)
             guard model.error == nil else { return }
         }
         play(entry)
+    }
+}
+
+struct PukeyModePicker: View {
+    @AppStorage(PukeyGame.Mode.key) private var mode = PukeyGame.Mode.light
+    var body: some View {
+        Picker("Режим запуску", selection: $mode) {
+            ForEach(PukeyGame.Mode.allCases, id: \.self) { item in
+                Text(item.label).tag(item)
+            }
+        }.pickerStyle(.segmented).frame(maxWidth: 390)
+    }
+}
+
+struct PukeyLogLink: View {
+    var body: some View {
+        ShareLink(item: LogStore.shared.logURL) {
+            Label("Поділитися журналом", systemImage: "square.and.arrow.up")
+        }
+    }
+}
+
+struct PukeySessionTools: View {
+    @ObservedObject private var model = LibraryModel.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                VStack(alignment: .leading) {
+                    Text(model.pukeyFrameStatus).font(.headline.monospacedDigit())
+                    if let memory = JITPoolMeter.text(JITPoolMeter.current) {
+                        Text(memory).font(.caption.monospacedDigit())
+                    }
+                }
+            }
+            Button(model.liveLogs ? "Сховати журнал" : "Показати журнал") { model.togglePukeyLogs() }
+            PukeyLogLink()
+            Text("Режим наступного запуску").font(.headline)
+            PukeyModePicker()
+            Text("Зміна діятиме після повного закриття та повторного відкриття Pukey Madeira.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 }

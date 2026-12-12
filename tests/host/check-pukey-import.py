@@ -33,7 +33,10 @@ let project = "PUKEY_GODDESS_SHOT_TRICK"
 let expected = "Games/Pukey/" + project + "/Binaries/Win64/" + project + "-Win64-Shipping.exe"
 let fresh = PukeyGame.profile(in: [])
 precondition(fresh.needsSave && fresh.entry.relativePath == expected)
-precondition(fresh.entry.arguments.hasPrefix(project + " -windowed -ResX=960 -ResY=540"))
+precondition(fresh.entry.arguments.hasPrefix(project + " -windowed -ResX=800 -ResY=450 -nosplash -d3d11 -norhithread "))
+precondition(fresh.entry.resolution == "800x450" && !fresh.entry.arguments.contains("-nosound"))
+precondition(fresh.entry.config?.contains("d3d11.mipClampBC=1") == true)
+precondition(fresh.entry.config?.contains("MADEIRA_WAIT_CHILDREN") == false)
 precondition(fresh.entry.controls?.count == 7 && fresh.entry.touchControls)
 precondition(PukeyGame.windowsInstallPath == "C:\\\\Games\\\\Pukey")
 var old = LibraryEntry(title: "existing", relativePath: "Games/Pukey/" + project + ".exe", bits: 64)
@@ -48,6 +51,40 @@ let again = PukeyGame.profile(in: [old, upgrade.entry])
 precondition(!again.needsSave && again.entry.arguments == upgrade.entry.arguments)
 precondition(again.entry.relativePath == expected && again.entry.id == old.id)
 print("PASS: direct Win64 Shipping launch, project argument, install root and one-time profile upgrade")
+var previous = old
+previous.relativePath = expected
+previous.arguments = project + " -windowed -ResX=960 -ResY=540 -nosplash " +
+    "-ini:Engine:[SystemSettings]:r.Streaming.PoolSize=200,[SystemSettings]:r.ScreenPercentage=75," +
+    "[SystemSettings]:r.ShadowQuality=0,[SystemSettings]:r.MotionBlurQuality=0,[SystemSettings]:t.MaxFPS=30"
+previous.config = "pool = 384\\nswap-mb = 1024\\nenv.MADEIRA_WAIT_CHILDREN = 1\\nenv.MADEIRA_TOUCH_MOUSE = 1"
+previous.resolution = "960x540"
+let light = PukeyGame.profile(in: [previous])
+precondition(light.needsSave && light.entry.id == previous.id && light.entry.controlOpacity == 0.43)
+precondition(light.entry.config == fresh.entry.config && light.entry.arguments == fresh.entry.arguments)
+precondition(!PukeyGame.profile(in: [light.entry]).needsSave)
+let muted = PukeyGame.profile(in: [light.entry], mode: .muted)
+precondition(muted.needsSave && muted.entry.arguments.contains("-nosound"))
+precondition(!PukeyGame.profile(in: [muted.entry], mode: .muted).needsSave)
+let standard = PukeyGame.profile(in: [muted.entry], mode: .standard)
+precondition(standard.entry.arguments == previous.arguments && standard.entry.resolution == "960x540")
+precondition(standard.entry.config == "pool = 384\\nswap-mb = 1024\\nenv.MADEIRA_TOUCH_MOUSE = 1")
+previous.relativePath = old.relativePath
+previous.arguments = String(previous.arguments.dropFirst(project.count + 1))
+let legacy = PukeyGame.profile(in: [previous])
+precondition(legacy.entry.arguments == fresh.entry.arguments && legacy.entry.config == fresh.entry.config)
+print("PASS: light, muted and standard modes and upgrades from 0.2.4 and 0.2.5")
+var progress = PukeyFrameProgress()
+progress.sample(frames: 0, elapsed: 4)
+precondition(progress.waiting && progress.status(elapsed: 5).contains("5 с"))
+progress.sample(frames: 1, elapsed: 7)
+precondition(progress.waiting)
+progress.sample(frames: 3, elapsed: 8)
+precondition(!progress.waiting)
+progress.sample(frames: 3, elapsed: 54)
+precondition(progress.waiting && progress.status(elapsed: 54).contains("46 с"))
+progress.sample(frames: 4, elapsed: 55)
+precondition(!progress.waiting)
+print("PASS: waiting for first frame, stalled display and recovery")
 let work = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 let target = work.appendingPathComponent(PukeyGame.installPath)
 for name in ["root", "wrapped", "wrong-arch", "missing", "unsafe", "multiple", "crc"] {

@@ -1048,6 +1048,11 @@ final class LibraryModel: ObservableObject {
     private var launchPresent: UInt64 = 0
     private var launchSurface: UInt64 = 0
     private var launchStarted = Date()
+    private var pukeyFrames = PukeyFrameProgress()
+    @Published private(set) var waitingForPukeyFrames = false
+    var pukeyFrameStatus: String {
+        pukeyFrames.status(elapsed: Date().timeIntervalSince(launchStarted))
+    }
     /// Read by the starting screen for its elapsed-time line.
     var launchStartedAt: Date { launchStarted }
     @Published var launchSlow = false
@@ -1718,6 +1723,11 @@ final class LibraryModel: ObservableObject {
         Self.sessionsThisRun += 1
         launchPresent = madeira_frame_count(); launchStarted = Date(); launchSlow = false; launchLogs = entry.liveLogs
         launchSurface = winios_surface_present_count()
+        pukeyFrames = PukeyFrameProgress()
+        waitingForPukeyFrames = false
+        if entry.relativePath == PukeyGame.program {
+            LogStore.shared.log("[pukey] \(entry.resolution) d3d11=\(entry.arguments.contains("-d3d11")) norhithread=\(entry.arguments.contains("-norhithread")) nosound=\(entry.arguments.contains("-nosound"))")
+        }
         MetalBackedView.presentCountAtLaunch = launchPresent; laidOutAfterFirstPresent = false
         preparing = nil; launching = true; overlayFields = entry.overlayFields ?? ["FPS", "Frame time", "RAM", "Battery"]
         displayMode = entry.displayMode
@@ -1764,6 +1774,17 @@ final class LibraryModel: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.poll() }
     }
     private func poll() {
+        if activeEntry?.relativePath == PukeyGame.program {
+            let elapsed = Date().timeIntervalSince(launchStarted)
+            let before = pukeyFrames.count
+            let frames = madeira_frame_count()
+            pukeyFrames.sample(frames: frames >= launchPresent ? frames - launchPresent : 0, elapsed: elapsed)
+            let changed = waitingForPukeyFrames != pukeyFrames.waiting
+            if changed { waitingForPukeyFrames = pukeyFrames.waiting }
+            if changed || (before == 0 && pukeyFrames.count > 0) {
+                LogStore.shared.log("[pukey] t=\(Int(elapsed))s frames=\(pukeyFrames.count) window=\(winios_surface_present_count() > launchSurface) waiting=\(pukeyFrames.waiting)")
+            }
+        }
         let dockStart = DockStartScreen.shared
         if dockStart.active {
             // A Dock start: the desktop's own frames (explorer, the host's console window)
@@ -1842,6 +1863,11 @@ final class LibraryModel: ObservableObject {
         launchLogs.toggle()
         LogStore.shared.setDisplayActive(launching ? launchLogs : liveLogs)
         fputs("[startup-log] visible=\(launchLogs ? 1 : 0)\n", stderr)
+    }
+    func togglePukeyLogs() {
+        liveLogs.toggle()
+        LogStore.shared.setDisplayActive(liveLogs)
+        menu = false
     }
 
     /// Hand the session's mode to the pad sampler. In keyboard-and-mouse mode the
@@ -5636,6 +5662,17 @@ struct LibraryHUD: View {
                     launchView(entry, geometry: geo).opacity(curtain.hidesStartingScreen ? 0 : 1)
                 }
                 if !model.startingScreen && model.performance { LibraryFloatingItem(isMenu: false, viewport: geo.size, insets: geo.safeAreaInsets) }
+                if model.waitingForPukeyFrames && !model.startingScreen && !model.menu &&
+                    !model.liveLogs && model.sessionMessage.isEmpty {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Text(model.pukeyFrameStatus + "  ·  ☰ Журнал")
+                            .font(.caption.monospacedDigit()).foregroundStyle(.white)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(.black.opacity(0.78), in: Capsule())
+                    }
+                    .frame(maxWidth: .infinity).padding(.top, Self.topInset(geo) + 10)
+                    .allowsHitTesting(false)
+                }
                 if model.liveLogs && !model.startingScreen { LibraryLiveLogs().frame(maxWidth: 550, maxHeight: 140).padding(.top, Self.topInset(geo) + 60).padding(.horizontal, 12).allowsHitTesting(false) }
                 if !model.sessionMessage.isEmpty && !model.startingScreen { Text(model.sessionMessage).font(.caption).padding(10).background(.regularMaterial, in: Capsule()).frame(maxWidth: .infinity).padding(.top, Self.topInset(geo) + 12).allowsHitTesting(false) }
                 if !model.startingScreen { LibraryFloatingItem(isMenu: true, viewport: geo.size, insets: geo.safeAreaInsets) }
@@ -5894,6 +5931,9 @@ struct LibraryHUD: View {
     /// What the start is doing before the Dock reports (or for a game without Dock).
     private var launchIdleStatus: String {
         if let entry = model.preparing { return model.startingJIT == entry.id ? L("Enabling JIT…") : L("Getting ready…") }
+        if model.activeEntry?.relativePath == PukeyGame.program {
+            return model.launchSlow ? "Натисни Show game view, щоб перевірити вікно Wine." : "Запуск гри у Wine…"
+        }
         return model.launchSlow ? L("Still starting…") : L("Starting your game…")
     }
 
@@ -5956,6 +5996,10 @@ struct LibraryHUD: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack { Label("Session", systemImage: "gamecontroller.fill").font(.title2.bold()); Spacer(); Button("Done") { model.menu = false }.buttonStyle(.bordered) }
+                if model.activeEntry?.relativePath == PukeyGame.program {
+                    PukeySessionTools()
+                    Divider()
+                }
                 // The controls come first, the easiest to reach; the overlay settings last.
                 Toggle("Touch controls", isOn: $controls.visible)
                 // The named layouts (Xbox controller, custom ones) live here in a session: this
