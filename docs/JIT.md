@@ -7,7 +7,7 @@ process.
 
 ## Automatic selection
 
-The default **Automatic** method uses StikDebug when iOS reports that its
+In standalone installations, the default **Automatic** method uses StikDebug when iOS reports that its
 `stikdebug://` URL scheme is installed. Otherwise, it uses Built-in StikJIT.
 Madeira does not silently switch methods after a failed attempt; the error is
 shown so the pairing, VPN, or Developer Disk Image problem can be fixed.
@@ -61,8 +61,13 @@ methods still need testing.
 
 ## Built-in StikJIT
 
-Built-in JIT requires iOS 26 or later and a normal sideloaded installation. It
-is unavailable in the simulator and inside LiveContainer. It needs this
+Built-in JIT requires iOS 26 or later. In LiveContainer it needs a working
+LiveProcess extension and **Helper Process Support** enabled in the guest
+settings. Automatic accepts an already attached debugger first, then prefers
+the guest's built-in helper. It checks the guest's own LCAppInfo.plist at
+startup. Restart the guest after changing its settings. If host metadata
+cannot be read, the extension lookup determines availability. The simulator
+does not support the helper. The helper needs this
 iPhone's remote pairing file, which Madeira can make itself on iOS 27, or
 import.
 
@@ -148,7 +153,7 @@ If the device repeatedly resets the connection, its pairing record may be
 stale. **Pair Again** creates a fresh record. If the route is missing, the
 setup page offers **Connect LocalDevVPN** or **Get LocalDevVPN**.
 
-In Pukey Madeira 0.2.2, the built-in helper uses StikJIT 2.0.1 to discover
+In Pukey Madeira 0.2.3, the built-in helper uses StikJIT 2.0.1 to discover
 the remote pairing service via Bonjour (`_remotepairing._tcp`). Allow local
 network access when iOS prompts. StikJIT falls back to port 49152 if discovery
 returns no port. **Check setup** tests the actual connection and disk image.

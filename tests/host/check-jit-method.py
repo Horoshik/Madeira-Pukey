@@ -102,8 +102,11 @@ require("targetPID: targetPID" in helper_enable
         and "script: .customBase64(scriptBase64)" in helper_enable
         and "forceScript: true" in helper_enable,
         "the helper attaches to Madeira and forces its custom script")
-require('getenv("LC_HOME_PATH")' in host,
-        "built-in JIT is disabled under LiveContainer")
+require('getenv("LC_HOME_PATH")' in host and 'getenv("LP_HOME_PATH")' in host
+        and 'LiveContainerJIT.current.unavailableReason(helperPresent: helperIdentifier != nil)' in host
+        and "if LiveContainerJIT.current.isGuest { return .builtIn }" in resolved
+        and "ShareLink(item: url)" in setup and "containerSection" in setup,
+        "LiveContainer checks its helper support and can export the launcher script")
 
 # Packaging: both targets share Codable messages; only the helper links the
 # device-only StikJIT framework; the script and helper are embedded in the app.

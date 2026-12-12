@@ -2,7 +2,13 @@
 
 Single-game iOS launcher for the Windows version of **PUKEY GODDESS SHOT TRICK**, based on Madeira. The app imports the player's ZIP, starts the original x64 bootstrap through FEX and Wine, and keeps the Shipping executable, DLLs and Unreal containers together.
 
-## Install and play
+## LiveContainer
+
+Use a [LiveContainer nightly](https://github.com/LiveContainer/LiveContainer/releases/tag/nightly) with **Helper Process Support**. Import the IPA into the same guest and keep its data container. Long-press **Pukey Madeira → Settings**, enable **Helper Process Support**, leave **Launch with JIT** off and restart the guest. Allow local network access for LiveContainer. With a pairing file already imported and LocalDevVPN active, use **Налаштування JIT → Check setup → Enable JIT → Done**. The host needs a development signature and a working LiveProcess extension.
+
+For external JIT, select **StikDebug** as LiveContainer's **JIT Enabler**, turn on **Launch with JIT** for this guest and select [madeira-jit.js](app/Madeira/madeira-jit.js) as the **JIT Launch Script**. Launch from LiveContainer. An attached debugger running this script takes priority. Guest extension support and game compatibility still need device testing. [LiveContainer JIT guide](https://livecontainer.github.io/docs/guides/jit-support)
+
+## Standalone installation
 
 1. Download the **Pukey-Madeira-ipa** artifact from a successful build of the **pukey-ios** branch. Extract the IPA from the artifact ZIP. [Builds](https://github.com/Horoshik/Madeira-Pukey/actions/workflows/build.yml?query=branch%3Apukey-ios)
 2. Install the IPA in SideStore with a development signature. Keep the app extensions when prompted. The app appears as **Pukey Madeira**. [SideStore setup](https://docs.sidestore.io/docs/installation/install.html)

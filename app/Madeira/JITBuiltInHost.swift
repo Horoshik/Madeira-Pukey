@@ -3,6 +3,49 @@
 
 import Foundation
 
+/// LiveContainer loads guests in either its main process or LiveProcess. Only
+/// the guest's own metadata is read. LiveContainer applies the extension
+/// setting at launch, so keep a snapshot for the lifetime of this process.
+struct LiveContainerJIT {
+    let isGuest: Bool
+    let helperSupport: Bool?
+    let launchWithJIT: Bool
+
+    static let current = LiveContainerJIT(
+        bundle: Bundle.main.bundleURL,
+        hasHostEnvironment: getenv("LC_HOME_PATH") != nil || getenv("LP_HOME_PATH") != nil)
+
+    init(bundle: URL, hasHostEnvironment: Bool) {
+        let info = bundle.appendingPathComponent("LCAppInfo.plist")
+        let data = try? Data(contentsOf: info)
+        let settings = data.flatMap {
+            try? PropertyListSerialization.propertyList(from: $0, options: [], format: nil) as? [String: Any]
+        }
+        isGuest = hasHostEnvironment || data != nil
+        helperSupport = settings.map { ($0["helperProcessesSupport"] as? Bool) ?? false }
+        launchWithJIT = settings?["isJITNeeded"] as? Bool ?? false
+    }
+
+    static let setupHint = "У LiveContainer затисни Pukey Madeira → Settings. Увімкни Helper Process Support, вимкни Launch with JIT і запусти застосунок заново. Якщо перемикача немає, потрібна версія LiveContainer з підтримкою розширень."
+    static let externalHint = "У LiveContainer вибери JIT Enabler → StikDebug. У налаштуваннях Pukey Madeira увімкни Launch with JIT, вибери madeira-jit.js у JIT Launch Script і перезапусти застосунок через Run."
+
+    func unavailableReason(helperPresent: Bool) -> String? {
+        guard isGuest else { return nil }
+        if !helperPresent {
+            return "LiveContainer не бачить розширення MadeiraJITHelper. Онови IPA в тому ж контейнері зі збереженням даних або скористайся зовнішнім JIT."
+        }
+        if helperSupport == false {
+            if launchWithJIT {
+                return "LiveContainer запустив гру без активного налагоджувача Madeira. " + Self.externalHint
+            }
+            return Self.setupHint
+        }
+        // A guest with unreadable metadata might still support extensions.
+        // Let the normal extension lookup report any real launch error.
+        return nil
+    }
+}
+
 /// The private NSExtension API (ExtensionFoundation) that starts an app extension of
 /// Madeira's own: the same calls LiveContainer uses to start its LiveProcess.
 @objc private protocol NSExtensionClassShim {
@@ -51,10 +94,7 @@ enum MadeiraBuiltInJIT {
         guard #available(iOS 26.0, *) else {
             return "Built-in JIT requires iOS 26 or later."
         }
-        if getenv("LC_HOME_PATH") != nil {
-            return "Built-in JIT is unavailable inside LiveContainer. Choose StikDebug instead."
-        }
-        return nil
+        return LiveContainerJIT.current.unavailableReason(helperPresent: helperIdentifier != nil)
 #endif
     }
 
@@ -94,6 +134,10 @@ enum MadeiraBuiltInJIT {
         let found: AnyObject
         do { found = try factory.extension(withIdentifier: identifier) }
         catch {
+            if LiveContainerJIT.current.isGuest {
+                fail(2, "LiveContainer не запустив MadeiraJITHelper. \(error.localizedDescription)\n\(LiveContainerJIT.setupHint)")
+                return
+            }
             fail(2, "Madeira's JIT helper (\(identifier)) could not be found: \(error.localizedDescription) Choose StikDebug in Settings → JIT. If your sideloader removed the helper, reinstall Madeira and keep its app extensions.")
             return
         }

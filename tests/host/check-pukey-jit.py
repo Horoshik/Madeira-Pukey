@@ -18,6 +18,10 @@ assert hashlib.sha256((bundle / "StikJIT").read_bytes()).hexdigest() == (
     "31d70d5ee61351694cc1a1bf40c00acd2da5db30ade5137b382722437d1b73cf"
 )
 setup = (app / "JITSetup.swift").read_text(encoding="utf-8")
+host = (app / "JITBuiltInHost.swift").read_text(encoding="utf-8")
+assert "Built-in JIT is unavailable inside LiveContainer" not in host
+assert 'appendingPathComponent("LCAppInfo.plist")' in host
+assert 'LiveContainerJIT.current.isGuest' in setup
 assert "loopbackAnswered" not in setup
 assert setup.count("helperFailure(response.message)") == 2
 assert "ConnectionProblem.report(message, hasVPNRoute: LoopbackProbe.vpnInterfaceUp)" in setup
@@ -46,7 +50,29 @@ for route in [true, false] {
 }
 print("PASS: route changes, refused connection, timeout, pairing reset and raw helper failures")
 '''
+start = host.index("struct LiveContainerJIT {")
+swift += host[start:host.index("\n}", start) + 2] + r'''
+let dir = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+func guest(_ environment: Bool = false) -> LiveContainerJIT {
+    LiveContainerJIT(bundle: dir, hasHostEnvironment: environment)
+}
+func save(_ settings: [String:Bool]) throws {
+    let data = try PropertyListSerialization.data(fromPropertyList: settings, format: .binary, options: 0)
+    try data.write(to: dir.appendingPathComponent("LCAppInfo.plist"))
+}
+precondition(!guest().isGuest && guest().unavailableReason(helperPresent: true) == nil)
+precondition(guest(true).isGuest && guest(true).helperSupport == nil)
+precondition(guest(true).unavailableReason(helperPresent: true) == nil)
+try save([:])
+precondition(guest().isGuest && guest().unavailableReason(helperPresent: true) == LiveContainerJIT.setupHint)
+try save(["helperProcessesSupport": true])
+precondition(guest().helperSupport == true && guest().unavailableReason(helperPresent: true) == nil)
+precondition(guest(true).unavailableReason(helperPresent: false) != nil)
+try save(["isJITNeeded": true, "helperProcessesSupport": false])
+precondition(guest().unavailableReason(helperPresent: true)?.contains("madeira-jit.js") == true)
+print("PASS: standalone, LiveProcess, guest settings, missing extension, built-in and external JIT")
+'''
 with tempfile.TemporaryDirectory() as tmp:
     source = Path(tmp) / "main.swift"
     source.write_text(swift, encoding="utf-8")
-    subprocess.run(["swift", str(source)], check=True)
+    subprocess.run(["swift", str(source), tmp], check=True)

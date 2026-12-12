@@ -204,11 +204,15 @@ final class JITCoordinator: ObservableObject {
 
     var resolvedMethod: JITMethod {
         guard method == .automatic else { return method }
+        if LiveContainerJIT.current.isGuest { return .builtIn }
         return StikJITHelper.isAvailable ? .stikDebug : .builtIn
     }
 
     var automaticDescription: String {
-        StikJITHelper.isAvailable
+        if LiveContainerJIT.current.isGuest {
+            return "Madeira використовує JIT, підключений під час запуску LiveContainer. Якщо його немає, застосунок звертається до вбудованого розширення."
+        }
+        return StikJITHelper.isAvailable
             ? L("StikDebug is installed, so Madeira will open it directly.")
             : L("StikDebug was not detected, so Madeira will use its built-in helper.")
     }
@@ -232,6 +236,13 @@ final class JITCoordinator: ObservableObject {
         error = nil
         status = nil
         connectionProblem = nil
+        if LiveContainerJIT.current.isGuest, resolvedMethod == .builtIn,
+           let reason = MadeiraBuiltInJIT.unavailableReason {
+            error = reason
+            showSetup = true
+            completion(.failure(CoordinatorError.setupRequired(reason)))
+            return
+        }
         ensureLoopback(then: { [weak self] restoreOnFailure in
             self?.enableResolved { result in
                 // Nothing will hold the network open now: put back what the shortcut changed.
@@ -401,6 +412,12 @@ final class JITCoordinator: ObservableObject {
 
     func enableBuiltIn(completion: @escaping (Result<Void, Error>) -> Void = { _ in }) {
         connectionProblem = nil
+        if StikJITHelper.ready {
+            status = "JIT уже активний. Натисни Done."
+            error = nil
+            completion(.success(()))
+            return
+        }
         guard SigningStatus.current.debuggable else {
             let message = SigningStatus.notDebuggableMessage
             error = message
@@ -600,6 +617,26 @@ struct JITSetupView: View {
     @State private var hasVPNRoute = LoopbackProbe.vpnInterfaceUp
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
+    private let container = LiveContainerJIT.current
+
+    @ViewBuilder private var containerSection: some View {
+        Section("LiveContainer") {
+            LabeledContent("Helper Process Support", value: container.helperSupport.map { $0 ? "Увімкнено" : "Вимкнено" } ?? "Невідомо")
+            if StikJITHelper.ready {
+                Label("JIT активний. Натисни Done.", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            } else if let reason = MadeiraBuiltInJIT.unavailableReason {
+                Text(reason)
+            } else {
+                Text("Для вбудованого JIT залиш Helper Process Support увімкненим. Дозволь LiveContainer доступ до локальної мережі.")
+            }
+            DisclosureGroup("Зовнішній JIT через StikDebug") {
+                Text(LiveContainerJIT.externalHint)
+                if let url = Bundle.main.url(forResource: "madeira-jit", withExtension: "js") {
+                    ShareLink(item: url) { Label("Зберегти madeira-jit.js", systemImage: "square.and.arrow.up") }
+                }
+            }
+        }
+    }
 
     private var pairingLabel: String {
         switch coordinator.pairingSource {
@@ -612,7 +649,8 @@ struct JITSetupView: View {
     var body: some View {
         NavigationStack {
             Form {
-                if coordinator.method != .stikDebug {
+                if container.isGuest { containerSection }
+                if coordinator.method != .stikDebug && (!container.isGuest || MadeiraBuiltInJIT.isAvailable) {
                     Section {
                         LabeledContent("Маршрут LocalDevVPN", value: hasVPNRoute ? "Є" : "Не виявлено")
                         Button("Check setup") { coordinator.prepareBuiltIn() }
@@ -627,7 +665,7 @@ struct JITSetupView: View {
                 }
                 if coordinator.busy {
                     Section { HStack { ProgressView(); Text(coordinator.status ?? "Working…") } }
-                } else if let error = coordinator.error {
+                } else if let error = coordinator.error, !container.isGuest || error != MadeiraBuiltInJIT.unavailableReason {
                     Section {
                         Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
                             .textSelection(.enabled)
@@ -655,10 +693,12 @@ struct JITSetupView: View {
                 } header: {
                     Text("JIT method")
                 } footer: {
-                    Text("Automatic uses StikDebug when it is installed. Madeira does not silently change methods after a failure.")
+                    if !container.isGuest {
+                        Text("Automatic uses StikDebug when it is installed. Madeira does not silently change methods after a failure.")
+                    }
                 }
 
-                if coordinator.method != .stikDebug {
+                if coordinator.method != .stikDebug && (!container.isGuest || MadeiraBuiltInJIT.isAvailable) {
                     Section {
                         LabeledContent("Pairing", value: pairingLabel)
                         if OnDevicePairing.isSupported {
@@ -687,7 +727,7 @@ struct JITSetupView: View {
                             coordinator.resetDDI()
                         }.disabled(coordinator.busy)
                     }
-                } else {
+                } else if coordinator.method == .stikDebug {
                     Section {
                         if StikJITHelper.isAvailable {
                             Button("Enable JIT with StikDebug") { coordinator.enable() { _ in } }
