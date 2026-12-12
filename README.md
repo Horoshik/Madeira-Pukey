@@ -1,6 +1,8 @@
 # Pukey Madeira
 
-Single-game iOS launcher for the Windows version of **PUKEY GODDESS SHOT TRICK**, based on Madeira. The app imports the player's ZIP, starts the original x64 bootstrap through FEX and Wine, and keeps the Shipping executable, DLLs and Unreal containers together.
+Single-game iOS launcher for the Windows version of **PUKEY GODDESS SHOT TRICK**, based on Madeira. The app imports the player's ZIP and runs the original x64 Win64-Shipping executable through FEX and Wine. The game files stay intact.
+
+Version 0.2.5 passes the project name from the bootstrap's launch metadata directly to the game. This skips the bootstrap's ARM64 Visual C++ installer prompt. Existing profiles switch to the Shipping executable on first launch and retain the same ID, controls and graphics settings. Keep the same LiveContainer data container when updating.
 
 ## LiveContainer
 

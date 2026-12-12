@@ -1,4 +1,4 @@
-"""Exercise the app's Swift importer with local ZIP fixtures on the macOS runner."""
+"""Exercise the Swift importer and launch profile with local fixtures on macOS."""
 import struct
 import subprocess
 import tempfile
@@ -13,10 +13,41 @@ archive = (app / 'SwiftItch/ItchArchive.swift').read_text()
 # Compile the Foundation-only parts of the iOS code with the system zlib.
 source = archive[:archive.index('// MARK: .7z')]
 source += library[library.index('enum LibraryError:'):].split('\n}', 1)[0] + '\n}\n'
-source += 'enum LibraryEntry {\n'
-source += library[library.index('    static func peMachine('):].split('\n    }', 1)[0] + '\n    }\n}\n'
-source += launcher[launcher.index('enum PukeyGame {'):launcher.index('    static func newProfile')] + '}\n'
 source += '''
+struct TouchControl {
+    enum Action { case key(Int), mouseRight }
+    let nx: Double, ny: Double
+    var scale: Double = 1
+    let action: Action
+}
+struct LibraryEntry {
+    var id = UUID()
+    var title: String, relativePath: String, bits: Int
+    var arguments = "", resolution = "", fpsMode = 1
+    var config: String?, touchControls = false, controlOpacity: Double?, controls: [TouchControl]?
+'''
+source += library[library.index('    static func peMachine('):].split('\n    }', 1)[0] + '\n    }\n}\n'
+source += launcher[launcher.index('enum PukeyGame {'):launcher.index('struct PukeyLauncher: View')]
+source += '''
+let project = "PUKEY_GODDESS_SHOT_TRICK"
+let expected = "Games/Pukey/" + project + "/Binaries/Win64/" + project + "-Win64-Shipping.exe"
+let fresh = PukeyGame.profile(in: [])
+precondition(fresh.needsSave && fresh.entry.relativePath == expected)
+precondition(fresh.entry.arguments.hasPrefix(project + " -windowed -ResX=960 -ResY=540"))
+precondition(fresh.entry.controls?.count == 7 && fresh.entry.touchControls)
+precondition(PukeyGame.windowsInstallPath == "C:\\\\Games\\\\Pukey")
+var old = LibraryEntry(title: "existing", relativePath: "Games/Pukey/" + project + ".exe", bits: 64)
+old.arguments = "-windowed -ResX=800"
+old.controlOpacity = 0.43
+old.config = "pool = 320"
+let upgrade = PukeyGame.profile(in: [old])
+precondition(upgrade.needsSave && upgrade.entry.relativePath == expected)
+precondition(upgrade.entry.id == old.id && upgrade.entry.arguments == project + " " + old.arguments)
+precondition(upgrade.entry.controlOpacity == old.controlOpacity && upgrade.entry.config == old.config)
+let again = PukeyGame.profile(in: [old, upgrade.entry])
+precondition(!again.needsSave && again.entry.arguments == upgrade.entry.arguments)
+precondition(again.entry.relativePath == expected && again.entry.id == old.id)
+print("PASS: direct Win64 Shipping launch, project argument, install root and one-time profile upgrade")
 let work = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 let target = work.appendingPathComponent(PukeyGame.installPath)
 for name in ["root", "wrapped", "wrong-arch", "missing", "unsafe", "multiple", "crc"] {
@@ -24,6 +55,7 @@ for name in ["root", "wrapped", "wrong-arch", "missing", "unsafe", "multiple", "
     if name == "root" || name == "wrapped" {
         try result.get()
         precondition(PukeyGame.valid(target))
+        precondition(LibraryEntry.peMachine(work.appendingPathComponent(upgrade.entry.relativePath)) == 0x8664)
         if name == "root" { try FileManager.default.removeItem(at: target) }
     } else {
         if case .success = result { fatalError("Bad archive installed: " + name) }

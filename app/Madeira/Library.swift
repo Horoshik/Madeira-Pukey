@@ -878,7 +878,8 @@ struct LibraryEntry: Codable, Identifiable {
             // Supply the game's own metadata on both configureLaunch calls.
             // The Wine bridge otherwise defaults to an unrelated test title.
             setenv("MADEIRA_STEAM_APPID", PukeyGame.appID, 1)
-            setenv("MADEIRA_STEAM_APPPATH", Self.folder(of: windowsPath), 1)
+            // The Shipping executable lives three directories below the game root.
+            setenv("MADEIRA_STEAM_APPPATH", PukeyGame.windowsInstallPath, 1)
         } else if startsSteamGameDirectly, let steamAppID {
             // The game's own Steam identity (SteamAppId, SteamGameId, SteamAppPath = its install
             // folder) instead of the bridge's fixed one.

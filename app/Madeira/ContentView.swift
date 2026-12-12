@@ -2524,7 +2524,7 @@ struct ContentView: View {
         entry.configureLaunch()
         BCDLaunch.applyLibrary(entry)
         exportBCDDesktopProfile(entry)
-        LogStore.shared.startSessionLog(program: PukeyGame.launcher)
+        LogStore.shared.startSessionLog(program: PukeyGame.shippingName)
         library.begin(entry)
         runWineFullSequence(profile: entry)
     }

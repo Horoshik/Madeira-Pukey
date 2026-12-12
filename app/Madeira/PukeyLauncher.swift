@@ -8,8 +8,13 @@ enum PukeyGame {
     static let title = "PUKEY GODDESS SHOT TRICK"
     static let installPath = "Games/Pukey"
     static let launcher = project + ".exe"
-    static let shipping = "\(project)/Binaries/Win64/\(project)-Win64-Shipping.exe"
-    static let program = installPath + "/" + launcher
+    // The root bootstrap checks the host architecture and asks Wine for the
+    // ARM64 redist. Its RCDATA 201/202 specify this x64 program and project.
+    static let shippingName = project + "-Win64-Shipping.exe"
+    static let shipping = "\(project)/Binaries/Win64/\(shippingName)"
+    static let program = installPath + "/" + shipping
+    static let windowsInstallPath = "C:\\" + installPath.replacingOccurrences(of: "/", with: "\\")
+    private static let legacyProgram = installPath + "/" + launcher
     static let required = [launcher, shipping, "\(project)/Binaries/Win64/tbb12.dll",
                            "\(project)/Binaries/Win64/tbbmalloc.dll"] +
         ["global.ucas", "global.utoc", "\(project)-Windows.pak", "\(project)-Windows.ucas",
@@ -151,11 +156,29 @@ enum PukeyGame {
         }
     }
 
+    static func profile(in entries: [LibraryEntry]) -> (entry: LibraryEntry, needsSave: Bool) {
+        if let entry = entries.first(where: { $0.relativePath == program }) {
+            return (entry, false)
+        }
+        // Keep the existing UUID, touch layout and performance settings. The
+        // default working directory follows the new executable into Win64.
+        if var entry = entries.first(where: { $0.relativePath == legacyProgram }) {
+            entry.relativePath = program
+            entry.arguments = shippingArguments(entry.arguments)
+            return (entry, true)
+        }
+        return (newProfile(), true)
+    }
+
+    private static func shippingArguments(_ options: String) -> String {
+        options.isEmpty ? project : project + " " + options
+    }
+
     static func newProfile() -> LibraryEntry {
         var entry = LibraryEntry(title: title, relativePath: program, bits: 64)
-        entry.arguments = "-windowed -ResX=960 -ResY=540 -nosplash " +
+        entry.arguments = shippingArguments("-windowed -ResX=960 -ResY=540 -nosplash " +
             "-ini:Engine:[SystemSettings]:r.Streaming.PoolSize=200,[SystemSettings]:r.ScreenPercentage=75," +
-            "[SystemSettings]:r.ShadowQuality=0,[SystemSettings]:r.MotionBlurQuality=0,[SystemSettings]:t.MaxFPS=30"
+            "[SystemSettings]:r.ShadowQuality=0,[SystemSettings]:r.MotionBlurQuality=0,[SystemSettings]:t.MaxFPS=30")
         entry.resolution = "960x540"
         entry.fpsMode = 3
         entry.config = "pool = 384\nswap-mb = 1024\nenv.MADEIRA_WAIT_CHILDREN = 1\nenv.MADEIRA_TOUCH_MOUSE = 1"
@@ -290,13 +313,11 @@ struct PukeyLauncher: View {
         let input = InputSettings.shared
         if input.touchMode { input.touchMode = false }
         if !input.relative { input.relative = true }
-        if let entry = model.entries.first(where: { $0.relativePath == PukeyGame.program }) {
-            play(entry)
-        } else {
-            let entry = PukeyGame.newProfile()
+        let (entry, needsSave) = PukeyGame.profile(in: model.entries)
+        if needsSave {
             model.save(entry)
             guard model.error == nil else { return }
-            play(entry)
         }
+        play(entry)
     }
 }
