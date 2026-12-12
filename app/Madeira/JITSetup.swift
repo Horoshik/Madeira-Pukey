@@ -2,9 +2,84 @@
 // Madeira Converter Exception: see LICENSE-EXCEPTION.md
 
 import Foundation
+import dnssd
 import Security
 import SwiftUI
 import UniformTypeIdentifiers
+
+/// Look up the phone's own RemotePairing SRV record from the foreground
+/// process. LiveProcess and other extensions may have different visibility.
+/// LocalOnly excludes other Bonjour devices, and we only use the port.
+@MainActor
+final class PhonePairingPort {
+    static let shared = PhonePairingPort()
+    private var browser: DNSServiceRef?
+    private var resolver: DNSServiceRef?
+    private var pending: [(UInt16?) -> Void] = []
+    private var deadline: DispatchWorkItem?
+
+    func find(_ reply: @escaping (UInt16?) -> Void) {
+        pending.append(reply)
+        guard pending.count == 1 else { return }
+        var ref: DNSServiceRef?
+        let result = DNSServiceBrowse(
+            &ref, 0, UInt32.max, "_remotepairing._tcp", "local.",
+            { ref, flags, _, error, name, type, domain, _ in
+                MainActor.assumeIsolated {
+                    let owner = PhonePairingPort.shared
+                    guard owner.browser == ref else { return }
+                    guard error == 0 else { owner.finish(nil); return }
+                    guard flags & UInt32(kDNSServiceFlagsAdd) != 0,
+                          let name, let type, let domain else { return }
+                    owner.resolve(name: name, type: type, domain: domain)
+                }
+            }, nil)
+        guard result == 0, let ref else { finish(nil); return }
+        browser = ref
+        guard DNSServiceSetDispatchQueue(ref, .main) == 0 else { finish(nil); return }
+        let timeout = DispatchWorkItem { [weak self] in self?.finish(nil) }
+        deadline = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: timeout)
+    }
+
+    private func resolve(name: UnsafePointer<CChar>, type: UnsafePointer<CChar>, domain: UnsafePointer<CChar>) {
+        guard resolver == nil else { return }
+        var ref: DNSServiceRef?
+        let result = DNSServiceResolve(
+            &ref, 0, UInt32.max, name, type, domain,
+            { ref, _, _, error, _, _, port, _, _, _ in
+                MainActor.assumeIsolated {
+                    let owner = PhonePairingPort.shared
+                    guard owner.resolver == ref else { return }
+                    owner.finish(error == 0 && port != 0 ? UInt16(bigEndian: port) : nil)
+                }
+            }, nil)
+        guard result == 0, let ref else { finish(nil); return }
+        resolver = ref
+        if DNSServiceSetDispatchQueue(ref, .main) != 0 { finish(nil) }
+    }
+
+    private func finish(_ result: UInt16?) {
+        deadline?.cancel()
+        deadline = nil
+        if let resolver { DNSServiceRefDeallocate(resolver) }
+        if let browser { DNSServiceRefDeallocate(browser) }
+        resolver = nil
+        browser = nil
+        let replies = pending
+        pending.removeAll()
+        for reply in replies { reply(result) }
+    }
+}
+
+enum PairingPortInput {
+    static let key = "PukeyRemotePairingPort"
+    static func parse(_ text: String) -> UInt16? {
+        guard !text.isEmpty, text.utf8.allSatisfy({ (48...57).contains($0) }),
+              let port = UInt16(text), port > 0 else { return nil }
+        return port
+    }
+}
 
 enum JITMethod: String, CaseIterable, Identifiable {
     case automatic
@@ -196,6 +271,17 @@ final class JITCoordinator: ObservableObject {
     @Published private(set) var txmPresent: Bool?
     @Published private(set) var pairingImported = JITPairingFileStore.isImported
     @Published private(set) var pairingSource = JITPairingFileStore.source
+    @Published private(set) var portNote: String?
+    @Published var portInput = UserDefaults.standard.string(forKey: PairingPortInput.key) ?? "" {
+        didSet {
+            portNote = nil
+            if portInput.isEmpty { UserDefaults.standard.removeObject(forKey: PairingPortInput.key) }
+            else if let port = PairingPortInput.parse(portInput) {
+                UserDefaults.standard.set(String(port), forKey: PairingPortInput.key)
+            }
+        }
+    }
+    var invalidPort: Bool { !portInput.isEmpty && PairingPortInput.parse(portInput) == nil }
 
     private init() {
         method = UserDefaults.standard.string(forKey: "madeiraJITMethod")
@@ -377,6 +463,31 @@ final class JITCoordinator: ObservableObject {
         error = nil
     }
 
+    private func sendBuiltIn(_ request: MadeiraJITRequest, started: @escaping () -> Void = {},
+                             completion: @escaping (Result<MadeiraJITRequest.Response, Error>) -> Void) {
+        let action = status
+        func send(_ port: UInt16?, _ note: String) {
+            var configured = request
+            configured.pairingPort = port
+            portNote = note
+            status = action
+            LogStore.shared.log("[jit-port] \(note)")
+            MadeiraBuiltInJIT.send(configured, started: started, completion: completion)
+        }
+        if invalidPort {
+            completion(.failure(CoordinatorError.setupRequired("Вкажи порт від 1 до 65535 або очисти поле для автопошуку.")))
+        } else if let port = PairingPortInput.parse(portInput) {
+            send(port, "Вручну · \(port)")
+        } else {
+            portNote = nil
+            status = "Шукаю порт сполучення на iPhone…"
+            PhonePairingPort.shared.find { port in
+                if let port { send(port, "Bonjour · \(port)") }
+                else { send(nil, "Порт шукає StikJIT") }
+            }
+        }
+    }
+
     func prepareBuiltIn() {
         connectionProblem = nil
         guard SigningStatus.current.debuggable else {
@@ -394,7 +505,7 @@ final class JITCoordinator: ObservableObject {
         busy = true
         error = nil
         status = L("Checking LocalDevVPN and the Developer Disk Image…")
-        MadeiraBuiltInJIT.send(.prepare(pairingData: pairing)) { [weak self] result in
+        sendBuiltIn(.prepare(pairingData: pairing)) { [weak self] result in
             guard let self else { return }
             busy = false
             switch result {
@@ -449,7 +560,7 @@ final class JITCoordinator: ObservableObject {
         status = L("Starting Madeira's JIT helper…")
         var readinessTimer: Timer?
         var readinessFinished = false
-        MadeiraBuiltInJIT.send(
+        sendBuiltIn(
             .enable(targetPID: getpid(), pairingData: pairing,
                     scriptBase64: script.base64EncodedString()),
             started: { [weak self] in
@@ -618,6 +729,42 @@ struct JITSetupView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     private let container = LiveContainerJIT.current
+    @FocusState private var editingPort: Bool
+
+    private var builtInActions: some View {
+        Section {
+            LabeledContent("Маршрут LocalDevVPN", value: hasVPNRoute ? "Є" : "Не виявлено")
+            HStack {
+                Text("Порт сполучення")
+                Spacer()
+                TextField("Авто", text: $coordinator.portInput)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .focused($editingPort)
+                    .frame(width: 88)
+                    .accessibilityLabel("Порт сполучення")
+                if !coordinator.portInput.isEmpty {
+                    Button("Авто") { coordinator.portInput = ""; editingPort = false }
+                        .buttonStyle(.borderless)
+                }
+            }.disabled(coordinator.busy)
+            if coordinator.invalidPort {
+                Text("Введи номер від 1 до 65535 або натисни «Авто».").foregroundStyle(.red)
+            } else if let note = coordinator.portNote {
+                Text(note).font(.caption).foregroundStyle(.secondary)
+            }
+            Button("Check setup") { editingPort = false; coordinator.prepareBuiltIn() }
+                .disabled(coordinator.busy || !coordinator.pairingImported || coordinator.invalidPort)
+            Button("Enable JIT") { editingPort = false; coordinator.enableBuiltIn() }
+                .disabled(coordinator.busy || !coordinator.pairingImported || coordinator.invalidPort)
+        } footer: {
+            if !coordinator.pairingImported {
+                Text("Спочатку вибери Pair in Madeira або імпортуй файл сполучення нижче.")
+            } else {
+                Text("Залиш поле порожнім для автопошуку або введи порт RemotePairing цього iPhone. Після перезапуску iPhone порт може змінитися.")
+            }
+        }
+    }
 
     @ViewBuilder private var containerSection: some View {
         Section("LiveContainer") {
@@ -651,17 +798,7 @@ struct JITSetupView: View {
             Form {
                 if container.isGuest { containerSection }
                 if coordinator.method != .stikDebug && (!container.isGuest || MadeiraBuiltInJIT.isAvailable) {
-                    Section {
-                        LabeledContent("Маршрут LocalDevVPN", value: hasVPNRoute ? "Є" : "Не виявлено")
-                        Button("Check setup") { coordinator.prepareBuiltIn() }
-                            .disabled(coordinator.busy || !coordinator.pairingImported)
-                        Button("Enable JIT") { coordinator.enableBuiltIn() }
-                            .disabled(coordinator.busy || !coordinator.pairingImported)
-                    } footer: {
-                        if !coordinator.pairingImported {
-                            Text("Спочатку вибери Pair in Madeira або імпортуй файл сполучення нижче.")
-                        }
-                    }
+                    builtInActions
                 }
                 if coordinator.busy {
                     Section { HStack { ProgressView(); Text(coordinator.status ?? "Working…") } }

@@ -22,6 +22,9 @@ host = (app / "JITBuiltInHost.swift").read_text(encoding="utf-8")
 assert "Built-in JIT is unavailable inside LiveContainer" not in host
 assert 'appendingPathComponent("LCAppInfo.plist")' in host
 assert 'LiveContainerJIT.current.isGuest' in setup
+assert "configured.pairingPort = port" in setup
+assert "sendBuiltIn(.prepare(" in setup and "sendBuiltIn(\n            .enable(" in setup
+assert '"_remotepairing._tcp", "local."' in setup
 assert "loopbackAnswered" not in setup
 assert setup.count("helperFailure(response.message)") == 2
 assert "ConnectionProblem.report(message, hasVPNRoute: LoopbackProbe.vpnInterfaceUp)" in setup
@@ -71,6 +74,14 @@ precondition(guest(true).unavailableReason(helperPresent: false) != nil)
 try save(["isJITNeeded": true, "helperProcessesSupport": false])
 precondition(guest().unavailableReason(helperPresent: true)?.contains("madeira-jit.js") == true)
 print("PASS: standalone, LiveProcess, guest settings, missing extension, built-in and external JIT")
+'''
+swift += '\nimport dnssd\n' + setup[setup.index('@MainActor\nfinal class PhonePairingPort'):setup.index('enum JITMethod:')] + r'''
+for bad in ["", "0", "65536", "-1", "1.0", " ", "10.7.0.1:49152"] {
+    precondition(PairingPortInput.parse(bad) == nil)
+}
+precondition(PairingPortInput.parse("52341") == 52341)
+precondition(PairingPortInput.parse("65535") == 65535)
+print("PASS: foreground Bonjour resolver compiles and port input validation works")
 '''
 with tempfile.TemporaryDirectory() as tmp:
     source = Path(tmp) / "main.swift"

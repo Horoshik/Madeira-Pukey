@@ -13,7 +13,8 @@ struct LiveContainerJIT {
 
     static let current = LiveContainerJIT(
         bundle: Bundle.main.bundleURL,
-        hasHostEnvironment: getenv("LC_HOME_PATH") != nil || getenv("LP_HOME_PATH") != nil)
+        hasHostEnvironment: getenv("LC_HOME_PATH") != nil || getenv("LP_HOME_PATH") != nil
+            || getenv("LC_GLOBAL_TWEAKS_FOLDER") != nil || NSClassFromString("LCSharedUtils") != nil)
 
     init(bundle: URL, hasHostEnvironment: Bool) {
         let info = bundle.appendingPathComponent("LCAppInfo.plist")
@@ -21,7 +22,8 @@ struct LiveContainerJIT {
         let settings = data.flatMap {
             try? PropertyListSerialization.propertyList(from: $0, options: [], format: nil) as? [String: Any]
         }
-        isGuest = hasHostEnvironment || data != nil
+        let extensionMarker = bundle.appendingPathComponent("PlugIns/MadeiraJITHelper.appex/LCAppExtension.plist")
+        isGuest = hasHostEnvironment || data != nil || FileManager.default.fileExists(atPath: extensionMarker.path)
         helperSupport = settings.map { ($0["helperProcessesSupport"] as? Bool) ?? false }
         launchWithJIT = settings?["isJITNeeded"] as? Bool ?? false
     }

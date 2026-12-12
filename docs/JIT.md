@@ -153,10 +153,16 @@ If the device repeatedly resets the connection, its pairing record may be
 stale. **Pair Again** creates a fresh record. If the route is missing, the
 setup page offers **Connect LocalDevVPN** or **Get LocalDevVPN**.
 
-In Pukey Madeira 0.2.3, the built-in helper uses StikJIT 2.0.1 to discover
-the remote pairing service via Bonjour (`_remotepairing._tcp`). Allow local
-network access when iOS prompts. StikJIT falls back to port 49152 if discovery
-returns no port. **Check setup** tests the actual connection and disk image.
+Pukey Madeira 0.2.4 checks the iPhone's own Bonjour records for
+`_remotepairing._tcp` from the foreground app. If this returns no port
+within 2.5 seconds, StikJIT 2.0.1 attempts discovery in the helper and can
+fall back to 49152. Allow local network access when iOS prompts.
+
+If a timeout shows a different port from the one your iPhone advertises,
+enter the advertised number under **Порт сполучення**. The override applies
+to **Check setup**, **Enable JIT**, automatic launch and disk image verification.
+It changes only the port on LocalDevVPN's device address. Tap **Авто** to
+clear the saved override if the phone starts advertising a different port.
 
 ## LocalDevVPN, cellular data and the Madeira JIT shortcut
 

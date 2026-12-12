@@ -24,6 +24,15 @@ swift = r'''
 import Foundation
 struct DDIPaths { static func `default`(in directory: URL) -> Self { Self() } }
 enum StikJIT {
+    struct Configuration {
+        var rsdPort: UInt16 = 49152
+        var automaticallyDiscoverRSDPort = true
+    }
+    static var expectedPort: UInt16? = nil
+    static func check(_ configuration: Configuration) {
+        precondition(configuration.automaticallyDiscoverRSDPort == (expectedPort == nil))
+        precondition(configuration.rsdPort == (expectedPort ?? 49152))
+    }
     enum Script { case customBase64(String) }
     enum PreparationStage { case checkingDDI }
     struct DeviceSecurityState { let isTXMPresent: Bool? }
@@ -45,20 +54,23 @@ enum StikJIT {
     static func error(_ message: String) -> NSError {
         NSError(domain: "fixture", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
-    static func prepareDevice(pairingFile: URL, paths: DDIPaths,
+    static func prepareDevice(pairingFile: URL, paths: DDIPaths, configuration: Configuration,
                               progress: (PreparationStage) -> Void) -> JITReadiness {
+        check(configuration)
         prepares += 1
         return results.removeFirst()
     }
-    static func isDDIMounted(pairingFile: URL) throws -> Bool {
+    static func isDDIMounted(pairingFile: URL, configuration: Configuration) throws -> Bool {
+        check(configuration)
         queries += 1
         if queryError { throw error("query failed") }
         return mounted
     }
-    static func enableJIT(targetPID: Int32, pairingFile: URL, ddiPaths: DDIPaths,
+    static func enableJIT(targetPID: Int32, pairingFile: URL, ddiPaths: DDIPaths, configuration: Configuration,
                           script: Script, forceScript: Bool,
                           preparationProgress: (PreparationStage) -> Void,
                           progress: (String) -> Void) throws {
+        check(configuration)
         enables += 1
         precondition(forceScript && targetPID == 42)
         if case .customBase64(let data) = script { precondition(data == "fixture") }
@@ -113,6 +125,20 @@ StikJIT.reset(); StikJIT.results = [.unreachable(reason: "VPN unreachable")]
 let unreachable = MadeiraJITWork.handle(prepare)
 expect(!unreachable.success && unreachable.message == "VPN unreachable" && StikJIT.queries == 0,
        "unreachable device is not treated as installed")
+for port: UInt16 in [49152, 52341, 65535] {
+    StikJIT.reset(); StikJIT.expectedPort = port
+    StikJIT.results = [.preparationFailed(reason: duplicate), ready]; StikJIT.mounted = true
+    var setup = prepare
+    setup.pairingPort = port
+    var launch = enable
+    launch.pairingPort = port
+    for request in [setup, launch] {
+        let payload = try JSONEncoder().encode(request)
+        let decoded = try JSONDecoder().decode(MadeiraJITRequest.self, from: payload)
+        expect(MadeiraJITWork.handle(decoded).success, "port survives XPC and is used by \(decoded.operation)")
+    }
+    precondition(StikJIT.queries == 1 && StikJIT.prepares == 2 && StikJIT.enables == 1)
+}
 let directory = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("StikJIT")
 expect((try! FileManager.default.contentsOfDirectory(atPath: directory.path)).isEmpty,
        "temporary pairing files are removed after every request")

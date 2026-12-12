@@ -20,6 +20,8 @@ struct MadeiraJITRequest: Codable, Sendable {
     let targetPID: Int32?
     let pairingData: Data?
     let scriptBase64: String?
+    // nil keeps StikJIT's own Bonjour resolver and its standard fallback.
+    var pairingPort: UInt16? = nil
 
     static func prepare(pairingData: Data) -> MadeiraJITRequest {
         MadeiraJITRequest(operation: .prepare, targetPID: nil,

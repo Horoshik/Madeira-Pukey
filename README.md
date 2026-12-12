@@ -8,6 +8,10 @@ Use a [LiveContainer nightly](https://github.com/LiveContainer/LiveContainer/rel
 
 For external JIT, select **StikDebug** as LiveContainer's **JIT Enabler**, turn on **Launch with JIT** for this guest and select [madeira-jit.js](app/Madeira/madeira-jit.js) as the **JIT Launch Script**. Launch from LiveContainer. An attached debugger running this script takes priority. Guest extension support and game compatibility still need device testing. [LiveContainer JIT guide](https://livecontainer.github.io/docs/guides/jit-support)
 
+If setup times out at port 49152, check the port advertised by this iPhone's
+RemotePairing service. Under **Налаштування JIT → Порт сполучення**, enter that
+number, run **Check setup**, then **Enable JIT**. **Авто** restores discovery.
+
 ## Standalone installation
 
 1. Download the **Pukey-Madeira-ipa** artifact from a successful build of the **pukey-ios** branch. Extract the IPA from the artifact ZIP. [Builds](https://github.com/Horoshik/Madeira-Pukey/actions/workflows/build.yml?query=branch%3Apukey-ios)
