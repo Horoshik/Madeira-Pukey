@@ -33,6 +33,45 @@ for name in ["root", "wrapped", "wrong-arch", "missing", "unsafe", "multiple", "
     }
 }
 print("PASS: root and nested game ZIPs, x64 checks, required files, traversal, ambiguity, CRC and install preservation")
+
+let fm = FileManager.default
+let docs = work.appendingPathComponent("Documents")
+let drive = docs.appendingPathComponent("wine/drive_c")
+let game = drive.appendingPathComponent(PukeyGame.installPath)
+try fm.createDirectory(at: docs, withIntermediateDirectories: true)
+let firstScan = try PukeyGame.incoming(in: docs)
+precondition(firstScan == nil)
+let copied = docs.appendingPathComponent("PUKEY-GODDESS-SHOT-TRICK.ZIP")
+try fm.copyItem(at: work.appendingPathComponent("wrapped.zip"), to: copied)
+let found = try PukeyGame.incoming(in: docs)
+precondition(found?.path == copied.path)
+try PukeyGame.install(copied, drive: drive)
+precondition(PukeyGame.valid(game))
+try fm.removeItem(at: game)
+let generic = work.appendingPathComponent("download.dat")
+try fm.moveItem(at: copied, to: generic)
+try PukeyGame.install(generic, drive: drive)
+precondition(PukeyGame.valid(game))
+let loose = docs.appendingPathComponent("Game folder")
+try fm.moveItem(at: game, to: loose)
+let extracted = try PukeyGame.incoming(in: docs)
+precondition(extracted?.path == loose.path)
+try PukeyGame.install(loose, drive: drive)
+precondition(PukeyGame.valid(game) && PukeyGame.valid(loose))
+let link = loose.appendingPathComponent("PUKEY_GODDESS_SHOT_TRICK/link")
+try fm.createSymbolicLink(at: link, withDestinationURL: docs)
+let unsafe = Result { try PukeyGame.install(loose, drive: drive) }
+if case .success = unsafe { fatalError("Copied a linked folder") }
+precondition(PukeyGame.valid(game))
+try fm.removeItem(at: link)
+try fm.removeItem(at: game)
+for item in try fm.contentsOfDirectory(at: loose, includingPropertiesForKeys: nil) {
+    try fm.moveItem(at: item, to: docs.appendingPathComponent(item.lastPathComponent))
+}
+try PukeyGame.install(docs, drive: drive)
+precondition(PukeyGame.valid(game) && PukeyGame.valid(docs))
+precondition(!fm.fileExists(atPath: game.appendingPathComponent("wine").path))
+print("PASS: Files drop, generic file type, extracted folder, link rejection, loose files and source preservation")
 '''
 
 project = 'PUKEY_GODDESS_SHOT_TRICK'
