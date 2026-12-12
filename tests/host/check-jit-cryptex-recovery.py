@@ -128,6 +128,7 @@ expect(!unreachable.success && unreachable.message == "VPN unreachable" && StikJ
 for port: UInt16 in [49152, 52341, 65535] {
     StikJIT.reset(); StikJIT.expectedPort = port
     StikJIT.results = [.preparationFailed(reason: duplicate), ready]; StikJIT.mounted = true
+    StikJIT.enableErrors = [duplicate, nil]
     var setup = prepare
     setup.pairingPort = port
     var launch = enable
@@ -137,7 +138,7 @@ for port: UInt16 in [49152, 52341, 65535] {
         let decoded = try JSONDecoder().decode(MadeiraJITRequest.self, from: payload)
         expect(MadeiraJITWork.handle(decoded).success, "port survives XPC and is used by \(decoded.operation)")
     }
-    precondition(StikJIT.queries == 1 && StikJIT.prepares == 2 && StikJIT.enables == 1)
+    precondition(StikJIT.queries == 2 && StikJIT.prepares == 2 && StikJIT.enables == 2)
 }
 let directory = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("StikJIT")
 expect((try! FileManager.default.contentsOfDirectory(atPath: directory.path)).isEmpty,
