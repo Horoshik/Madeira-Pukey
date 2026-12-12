@@ -235,15 +235,23 @@ def build(name, sdk):
     snapshot(name, sdk)
 
 
+# The game's cooked RHI is D3D11. Keep DXMT/Wine and the default OpenGL
+# provider for OPENGL32 imports. Omit the store host and opt-in renderers.
+GAME_COMPONENTS = ('windows', 'moltenvk', 'zink')
+
+
 def packaged_components(game_only):
-    return [name for name in CONTRACT if not (game_only and name == 'dock')]
+    return GAME_COMPONENTS if game_only else tuple(CONTRACT)
 
 
 def bundle_manifest(bundle, sdk, game_only=False):
     components = {}
     if game_only:
-        for path in CONTRACT['dock']['outputs']:
-            (bundle / path).unlink(missing_ok=True)
+        for name in CONTRACT.keys() - set(GAME_COMPONENTS):
+            for pattern in CONTRACT[name]['outputs']:
+                for path in bundle.glob(pattern):
+                    if path.is_file() and path.suffix in ('.exe', '.dll', '.dylib'):
+                        path.unlink()
     for name in packaged_components(game_only):
         cached = json.loads((cache_dir(name) / 'manifest.json').read_text())
         validate_manifest(name, cached, lambda p: read_regular(ROOT / 'app/Madeira', p), sdk)
@@ -283,8 +291,13 @@ def validate_ipa(ipa, sdk, game_only=False):
                 ext = plistlib.loads(archive.read(base + 'Info.plist'))
                 if not archive.read(base + ext['CFBundleExecutable']):
                     raise ValueError('missing extension executable: ' + extension)
-            if prefix + 'arm64ec-windows/dockhost.exe' in names:
-                raise ValueError('unexpected store host in game bundle')
+            for name in CONTRACT.keys() - set(expected):
+                for path in CONTRACT[name]['required']:
+                    if path.endswith(('.exe', '.dll', '.dylib')) and prefix + path in names:
+                        raise ValueError('unexpected optional component: ' + path)
+            for path in ('madeira-jit.js', 'Frameworks/StikJIT.framework/StikJIT'):
+                if not archive.read(prefix + path):
+                    raise ValueError('empty JIT component: ' + path)
         if set(manifest.get('components', {})) != set(expected):
             raise ValueError('IPA is missing runtime components')
         for name in expected:

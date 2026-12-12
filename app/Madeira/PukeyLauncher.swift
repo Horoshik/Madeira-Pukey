@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum PukeyGame {
+    static let appID = "4150720"
     static let project = "PUKEY_GODDESS_SHOT_TRICK"
     static let title = "PUKEY GODDESS SHOT TRICK"
     static let installPath = "Games/Pukey"
@@ -21,14 +22,14 @@ enum PukeyGame {
         } && [launcher, shipping].allSatisfy { LibraryEntry.peMachine(root.appendingPathComponent($0)) == 0x8664 }
     }
 
-    static func install(_ zip: URL, drive: URL) throws {
+    static func install(_ zip: URL, drive: URL, progress: (Int) -> Void = { _ in }) throws {
         let access = zip.startAccessingSecurityScopedResource()
         defer { if access { zip.stopAccessingSecurityScopedResource() } }
         let fm = FileManager.default
         let destination = drive.appendingPathComponent(installPath, isDirectory: true)
         let parent = destination.deletingLastPathComponent()
         try fm.createDirectory(at: parent, withIntermediateDirectories: true)
-        let entries = try ItchArchive.entries(zip)
+        let entries = try ItchArchive.entries(zip, maxEntries: 40_000, maxDirectoryBytes: 16 << 20)
         let candidates = entries.filter { !$0.directory && ($0.name as NSString).lastPathComponent == launcher }
         guard candidates.count == 1, let candidate = candidates.first else {
             throw LibraryError.message("ZIP має містити одну повну теку гри з \(launcher).")
@@ -51,7 +52,14 @@ enum PukeyGame {
         // Both paths belong to this import. A killed import can restart without touching a published game.
         let staging = parent.appendingPathComponent(".pukey-import", isDirectory: true)
         defer { try? fm.removeItem(at: staging) }
-        try ItchArchive.unpack(zip, to: staging)
+        var lastPercent = -1
+        try ItchArchive.unpack(zip, to: staging, checkedEntries: entries) { written, total in
+            let percent = Int(Double(written) / Double(total) * 100)
+            if percent != lastPercent {
+                lastPercent = percent
+                progress(percent)
+            }
+        }
         let root = prefix.isEmpty ? staging : staging.appendingPathComponent(String(prefix.dropLast()))
         guard valid(root) else { throw LibraryError.message("Перевірка x64 EXE та файлів гри не пройшла.") }
         // Keep any previously imported, incomplete copy and its possible saves.
@@ -81,6 +89,7 @@ enum PukeyGame {
             TouchControl(nx: 0.17, ny: 0.86, scale: 0.72, action: .key(0x53)),
             TouchControl(nx: 0.24, ny: 0.72, scale: 0.72, action: .key(0x44)),
             TouchControl(nx: 0.88, ny: 0.73, action: .mouseRight),
+            TouchControl(nx: 0.78, ny: 0.82, scale: 0.85, action: .key(0x0D)),
             TouchControl(nx: 0.11, ny: 0.16, scale: 0.75, action: .key(0x1B))
         ]
         return entry
@@ -94,13 +103,17 @@ struct PukeyLauncher: View {
     @State private var installed = false
     @State private var choosing = false
     @State private var importing = false
+    @State private var percent = 0
     @State private var checked = false
 
     var body: some View {
         VStack(spacing: 20) {
             Text(PukeyGame.title).font(.title2.bold()).multilineTextAlignment(.center)
-            if !checked || importing {
-                ProgressView(importing ? "Розпаковую й перевіряю гру…" : "Перевіряю файли…")
+            if !checked {
+                ProgressView("Перевіряю файли…")
+            } else if importing {
+                ProgressView("Розпаковую й перевіряю гру · \(percent)%", value: Double(percent), total: 100)
+                    .frame(maxWidth: 320)
             } else if !installed {
                 Button("Вибрати ZIP з грою") { choosing = true }.buttonStyle(.borderedProminent)
             } else if model.startingJIT != nil || jit.busy {
@@ -116,12 +129,15 @@ struct PukeyLauncher: View {
             do {
                 let url = try result.get()
                 importing = true
+                percent = 0
                 model.error = nil
                 let drive = LibraryModel.drive
                 Task {
                     do {
                         try await Task.detached(priority: .userInitiated) {
-                            try PukeyGame.install(url, drive: drive)
+                            try PukeyGame.install(url, drive: drive) { value in
+                                DispatchQueue.main.async { percent = value }
+                            }
                         }.value
                         installed = true
                         start()
@@ -145,14 +161,15 @@ struct PukeyLauncher: View {
 
     private func start() {
         model.error = nil
+        let input = InputSettings.shared
+        if input.touchMode { input.touchMode = false }
+        if !input.relative { input.relative = true }
         if let entry = model.entries.first(where: { $0.relativePath == PukeyGame.program }) {
             play(entry)
         } else {
             let entry = PukeyGame.newProfile()
             model.save(entry)
             guard model.error == nil else { return }
-            InputSettings.shared.touchMode = false
-            InputSettings.shared.relative = true
             play(entry)
         }
     }

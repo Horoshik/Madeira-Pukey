@@ -2491,67 +2491,7 @@ struct ContentView: View {
         }
     }
 
-    /// A Home Screen shortcut waiting for the library (a link opened at a cold start
-    /// arrives before the library is up).
-    /// Then the Steam game the last run's game asked to start (NextSteamApp).
-    private func launchPendingShortcut() {
-        guard library.enabled, library.current == nil else { return }
-        if let exe = ShortcutRouter.shared.pendingExe {
-            ShortcutRouter.shared.pendingExe = nil
-            _ = NextSteamApp.take()
-            launchShortcut(exe); return
-        }
-        guard LibraryModel.sessionsThisRun == 0, let appID = NextSteamApp.take() else { return }
-        guard let entry = library.entries.first(where: { $0.steamAppID == appID }) else {
-            LogStore.shared.log("[dock-steam-run] app \(appID) is not in the library: not started", level: .error); return
-        }
-        LogStore.shared.log("[dock-steam-run] starting app \(appID), which the last run's game asked for")
-        launchLibraryEntry(entry)
-    }
-
-    /// A Home Screen shortcut starts a game that is in the library, by its Windows
-    /// path. A link names any path, so one for a program not in the library starts
-    /// nothing: add it to the library first.
-    private func launchShortcut(_ exe: String) {
-        let key = exe.lowercased()
-        if let entry = library.entries.first(where: { $0.desktop != true && $0.windowsPath.lowercased() == key }) {
-            launchLibraryEntry(entry); return
-        }
-        LogStore.shared.log("[shortcut] \(exe) is not in the library: not started", level: .error)
-        library.error = "This shortcut's game is not in the library. Add it to the library, then use the shortcut again."
-    }
-
-    /// Play in the library (Library.swift): checks that a session can start,
-    /// applies the entry's launch profile and runs the same full sequence as the
-    /// developer interface's buttons.
     private func launchLibraryEntry(_ entry: LibraryEntry) {
-        // madeira-bcd: a game seen for the first time starts with Madeira's recommended
-        // settings (GameRecommendationsApply.swift).
-        var entry = entry
-        let isNew = !library.entries.contains { $0.id == entry.id }
-        if GameRecommendations.prepare(&entry, new: isNew) { library.save(entry) }
-        // A Steam game starts through Madeira Dock with its own launch profile (SteamGames.swift),
-        // unless its Game details page chose "The game": then its own program starts below, like
-        // any library game (SteamDirectStart).
-        if let appID = entry.steamAppID, !entry.startsSteamGameDirectly {
-            guard let game = MadeiraDock.games(drive: MadeiraDock.drive).first(where: { $0.id == appID }) else {
-                library.error = "Steam no longer lists this game as installed. Refresh the library and try again."; return
-            }
-            LogStore.shared.log("[steam-games] play app=\(appID)")
-            // madeira-bcd: the game's own options (AVX, NVIDIA, Wine's C++ runtime, its
-            // config file) -- this path never reached BCDLaunch, so a Steam game ran without them.
-            BCDLaunch.applyLibrary(entry)
-            startDock(game, compactPool: MadeiraDockModel.shared.compactPool, profile: entry)
-            return
-        }
-        if let appID = entry.steamAppID {
-            guard cloudClear(appID, name: entry.title, retry: { launchLibraryEntry(entry) }) else { return }
-            guard entry.steamProgram?.isEmpty == false else {
-                library.error = "Choose the program to start in Game details › Steam › Program."; return
-            }
-            LogStore.shared.log("[steam-start] app=\(appID) direct source=\(entry.steamProgramSource ?? "-") " +
-                                "args=\(entry.launchArguments.isEmpty ? 0 : 1) folder=\(entry.steamWorkingWindowsPath == nil ? "program" : "steam")")
-        }
         guard wine_process_is_running() == 0, wineserver_is_running() == 0, library.current == nil else {
             library.error = "A session is already running."; return
         }
@@ -2567,80 +2507,24 @@ struct ContentView: View {
         startLibraryEntry(entry)
     }
 
-    /// The rest of Play, with JIT on: checks the entry's launch profile and starts it.
-    /// An Epic game first gets Epic's sign-in arguments with a fresh one-use code
-    /// (EpicLibrary.launchArguments), for this launch only. An EA game first gets its
-    /// licence, the EA app's environment and Madeira's stand-in for the EA app's local
-    /// service (EALibrary.prepareLaunch); every other launch starts without that environment.
-    private func startLibraryEntry(_ entry: LibraryEntry, epicReady: Bool = false, eaReady: Bool = false) {
-        guard !EpicCloud.shared.isBusy else {
-            library.error = "Wait for Epic Cloud save sync to finish before starting a game."
-            return
-        }
-        if entry.eaOfferID == nil { EALibrary.clearEnvironment() }
-        if let offer = entry.eaOfferID, !eaReady {
-            Task { @MainActor in
-                do {
-                    try await EALibrary.shared.prepareLaunch(entry)
-                    startLibraryEntry(entry, epicReady: epicReady, eaReady: true)
-                } catch {
-                    LogStore.shared.log("[ea-launch] offer=\(offer) not started: \(error.localizedDescription)", level: .error)
-                    library.error = "This EA game could not be prepared: \(error.localizedDescription)"
-                }
+    private func startLibraryEntry(_ entry: LibraryEntry) {
+        do {
+            guard entry.launchRelativePath == PukeyGame.program,
+                  entry.launchWindowsPath == entry.windowsPath,
+                  !entry.runsInDesktop, entry.startServices != true else {
+                throw LibraryError.message("Неправильний профіль запуску гри.")
             }
-            return
-        }
-        if let app = entry.epicAppName, !epicReady {
-            Task { @MainActor in
-                do {
-                    let arguments = try await EpicLibrary.shared.launchArguments(appName: app)
-                    LibraryEntry.setTransientArguments(arguments, for: entry.id)
-                    startLibraryEntry(entry, epicReady: true)
-                } catch {
-                    LogStore.shared.log("[epic-launch] app=\(app) not started: no sign-in arguments", level: .error)
-                    library.error = "This Epic game could not get its sign-in from Epic: \(error.localizedDescription)"
-                }
-            }
-            return
-        }
-        // ml2021: Big Picture's batch exists only once written; the preflight checks the file.
-        if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch() {
-            library.error = "Big Picture needs Madeira Dock's Steam components (Settings › Steam) to start from."
-            return
-        }
-        // A GOG game's install-script registry values (The Witcher's launcher needs its
-        // InstallFolder), for its own entry or a program added from its folder.
-        GOGLibrary.shared.writeInstallScriptRegistry(for: entry)
-        if entry.gogProductID != nil {
-            // A GOG game: its redistributable installers still to run, before the game
-            // (from the services batch), and GOG's game services while it runs.
-            LibraryEntry.setGOGSetup(GOGLibrary.shared.setupBatch(for: entry), for: entry.id)
-            GOGGalaxy.shared.prepare(entry)
-        }
-        do { if entry.desktop != true { _ = try LibraryModel.executable(entry.launchRelativePath) }; try entry.validate() }
-        catch {
-            LibraryEntry.setTransientArguments(nil, for: entry.id)
+            _ = try LibraryModel.executable(entry.launchRelativePath)
+            try entry.validate()
+        } catch {
             library.error = error.localizedDescription
-            logStore.log("[launch-preflight] profile validation failed: \(error.localizedDescription)", level: .error)
-            GOGGalaxy.shared.stop()
+            logStore.log("[launch-preflight] " + error.localizedDescription, level: .error)
             return
-        }
-        // launchArguments carries the whole ml1163 command (explorer's /desktop=, the quoted
-        // program, its arguments); validate() and the bridge's tokenizer take 4 KB.
-        guard entry.launchWindowsPath.utf8.count < 1024, entry.launchArguments.utf8.count < 4096 else {
-            LibraryEntry.setTransientArguments(nil, for: entry.id)
-            GOGGalaxy.shared.stop()
-            library.error = "The executable path or launch arguments are too long."; return
         }
         entry.configureLaunch()
-        // madeira-bcd: the game's own options (LibraryBCD.swift).
         BCDLaunch.applyLibrary(entry)
         exportBCDDesktopProfile(entry)
-        // This run's log under the program's name too (Documents/logs). A Steam game started
-        // through Madeira Dock above gets its own from ntdll, once Valve's client starts it.
-        let program = entry.desktop == true ? "explorer.exe"
-            : entry.launchWindowsPath.split(separator: "\\").last.map(String.init) ?? entry.launchWindowsPath
-        LogStore.shared.startSessionLog(program: program)
+        LogStore.shared.startSessionLog(program: PukeyGame.launcher)
         library.begin(entry)
         runWineFullSequence(profile: entry)
     }
@@ -2699,13 +2583,6 @@ struct ContentView: View {
             if profile != nil { LibraryModel.shared.launchFailed() }
             return
         }
-        // Steam downloads wait for the session, and the app's own Steam connection closes
-        // before Valve's client signs in with the same account (SteamOwnedLibrary).
-        SteamOwnedLibrary.shared.sessionChanged(active: true)
-        GOGLibrary.shared.sessionChanged(active: true)
-        ItchLibrary.shared.sessionChanged(active: true)
-        EpicLibrary.shared.sessionChanged(active: true)
-        EALibrary.shared.sessionChanged(active: true)
         /* ml1095: one config file. Written once from any legacy madeira-*.txt. */
         MadeiraConfig.migrateLegacy { self.logStore.log($0) }
         MadeiraConfig.deleteLegacyFiles { self.logStore.log($0) }   /* ml1096: the old files go once the cfg exists */

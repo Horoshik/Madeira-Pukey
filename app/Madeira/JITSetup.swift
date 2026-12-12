@@ -608,6 +608,8 @@ struct JITSetupView: View {
                         Text(coordinator.automaticDescription)
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    LabeledContent("Memory+", value: EntitlementStatus.check().increasedMemory
+                                   ? "Активно" : "Відсутнє в підписі")
                     LabeledContent("StikDebug",
                                    value: StikJITHelper.isAvailable ? L("Installed") : L("Not detected"))
                     LabeledContent("Built-in helper",

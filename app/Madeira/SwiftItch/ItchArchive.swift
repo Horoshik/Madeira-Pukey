@@ -78,7 +78,8 @@ enum ItchArchive {
     }
 
     /// The archive's entries, from its central directory.
-    static func entries(_ url: URL) throws -> [Entry] {
+    static func entries(_ url: URL, maxEntries: UInt64 = 1_000_000,
+                        maxDirectoryBytes: UInt64 = 512 << 20) throws -> [Entry] {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let length = try handle.seekToEnd()
@@ -99,7 +100,8 @@ enum ItchArchive {
             guard u32(record, 0) == 0x06064b50 else { throw ItchArchiveError.damaged("zip64-end") }
             count = u64(record, 32); directorySize = u64(record, 40); directoryOffset = u64(record, 48)
         }
-        guard count <= 1_000_000, directorySize <= 512 << 20, directoryOffset + directorySize <= length else {
+        guard count <= maxEntries, directorySize <= maxDirectoryBytes,
+              directoryOffset <= length, directorySize <= length - directoryOffset else {
             throw ItchArchiveError.damaged("directory")
         }
         let directory = try read(handle, at: directoryOffset, count: Int(directorySize))
@@ -155,10 +157,13 @@ enum ItchArchive {
     /// Unpacks `archive` into `destination`, replacing what was there only once every
     /// entry is in. `progress` gets the bytes written so far and the total.
     @discardableResult
-    static func unpack(_ archive: URL, to destination: URL,
+    static func unpack(_ archive: URL, to destination: URL, checkedEntries: [Entry]? = nil,
                        progress: (UInt64, UInt64) -> Void = { _, _ in }) throws -> UInt64 {
-        let list = try entries(archive)
-        let total = list.reduce(UInt64(0)) { $0 + $1.size }
+        let list = try checkedEntries ?? entries(archive)
+        let total = try list.reduce(UInt64(0)) { total, entry in
+            guard entry.size <= UInt64.max - total else { throw ItchArchiveError.damaged("size") }
+            return total + entry.size
+        }
         let fm = FileManager.default
         let staging = destination.deletingLastPathComponent()
             .appendingPathComponent("." + destination.lastPathComponent + ".unpacking", isDirectory: true)

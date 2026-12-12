@@ -1,0 +1,68 @@
+"""Exercise the app's Swift importer with local ZIP fixtures on the macOS runner."""
+import struct
+import subprocess
+import tempfile
+import zipfile
+from pathlib import Path
+
+app = Path(__file__).resolve().parents[2] / 'app/Madeira'
+library = (app / 'Library.swift').read_text()
+launcher = (app / 'PukeyLauncher.swift').read_text()
+archive = (app / 'SwiftItch/ItchArchive.swift').read_text()
+
+# Compile the Foundation-only parts of the iOS code with the system zlib.
+source = archive[:archive.index('// MARK: .7z')]
+source += library[library.index('enum LibraryError:'):].split('\n}', 1)[0] + '\n}\n'
+source += 'enum LibraryEntry {\n'
+source += library[library.index('    static func peMachine('):].split('\n    }', 1)[0] + '\n    }\n}\n'
+source += launcher[launcher.index('enum PukeyGame {'):launcher.index('    static func newProfile')] + '}\n'
+source += '''
+let work = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+let target = work.appendingPathComponent(PukeyGame.installPath)
+for name in ["root", "wrapped", "wrong-arch", "missing", "unsafe", "multiple", "crc"] {
+    let result = Result { try PukeyGame.install(work.appendingPathComponent(name + ".zip"), drive: work) }
+    if name == "root" || name == "wrapped" {
+        try result.get()
+        precondition(PukeyGame.valid(target))
+        if name == "root" { try FileManager.default.removeItem(at: target) }
+    } else {
+        if case .success = result { fatalError("Bad archive installed: " + name) }
+        precondition(PukeyGame.valid(target))
+        let marker = try String(contentsOf: target.appendingPathComponent("marker.txt"), encoding: .utf8)
+        precondition(marker == "wrapped")
+    }
+}
+print("PASS: root and nested game ZIPs, x64 checks, required files, traversal, ambiguity, CRC and install preservation")
+'''
+
+project = 'PUKEY_GODDESS_SHOT_TRICK'
+binary = f'{project}/Binaries/Win64/'
+paks = f'{project}/Content/Paks/'
+pe = b'MZ' + bytes(58) + struct.pack('<I', 64) + b'PE\0\0' + struct.pack('<H', 0x8664)
+with tempfile.TemporaryDirectory() as folder:
+    work = Path(folder)
+    for name in ['root', 'wrapped', 'wrong-arch', 'missing', 'unsafe', 'multiple', 'crc']:
+        path = work / (name + '.zip')
+        prefix = 'archive/Game/' if name == 'wrapped' else ''
+        with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
+            z.writestr(prefix + project + '.exe', pe)
+            guest = pe[:-2] + struct.pack('<H', 0x14c) if name == 'wrong-arch' else pe
+            z.writestr(prefix + binary + project + '-Win64-Shipping.exe', guest)
+            for dll in ['tbb12.dll', 'tbbmalloc.dll']:
+                z.writestr(prefix + binary + dll, pe)
+            for ext in ['.ucas', '.utoc', '.pak']:
+                z.writestr(prefix + paks + project + '-Windows' + ext, b'game data')
+                if ext != '.pak' and name != 'missing':
+                    z.writestr(prefix + paks + 'global' + ext, b'global data')
+            z.writestr(prefix + 'marker.txt', name, zipfile.ZIP_STORED)
+            if name == 'unsafe':
+                z.writestr('../escape', b'x')
+            if name == 'multiple':
+                z.writestr('other/' + project + '.exe', pe)
+        if name == 'crc':
+            data = path.read_bytes()
+            position = data.index(b'marker.txtcrc') + len(b'marker.txt')
+            path.write_bytes(data[:position] + b'bad' + data[position + 3:])
+    script = work / 'main.swift'
+    script.write_text(source)
+    subprocess.run(['xcrun', 'swift', str(script), folder], check=True)

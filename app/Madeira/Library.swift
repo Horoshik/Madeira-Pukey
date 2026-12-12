@@ -874,7 +874,12 @@ struct LibraryEntry: Codable, Identifiable {
         // Export both choices: unsetting Directly lets a global env.MADEIRA_DESKTOP=1
         // turn the desktop back on when the bridge applies madeira.cfg.
         setenv("MADEIRA_DESKTOP", desktop == true || runsInDesktop ? "1" : "0", 1)
-        if startsSteamGameDirectly, let steamAppID {
+        if relativePath == PukeyGame.program {
+            // Supply the game's own metadata on both configureLaunch calls.
+            // The Wine bridge otherwise defaults to an unrelated test title.
+            setenv("MADEIRA_STEAM_APPID", PukeyGame.appID, 1)
+            setenv("MADEIRA_STEAM_APPPATH", Self.folder(of: windowsPath), 1)
+        } else if startsSteamGameDirectly, let steamAppID {
             // The game's own Steam identity (SteamAppId, SteamGameId, SteamAppPath = its install
             // folder) instead of the bridge's fixed one.
             setenv("MADEIRA_STEAM_APPID", String(steamAppID), 1)
